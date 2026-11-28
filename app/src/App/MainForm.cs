@@ -346,6 +346,22 @@ namespace SalesTool
 
         int TodayCount() { string t = DateTime.Now.ToString("yyyy-MM-dd"); return jobs.Count(j => (j.Added ?? "").StartsWith(t)); }
 
+        HashSet<string> soldCache; DateTime soldAt = DateTime.MinValue;
+        async Task<bool> IsSoldOutAsync(string code)
+        {
+            try
+            {
+                if (soldCache == null || (DateTime.Now - soldAt).TotalHours >= 6)
+                {
+                    Status("msgood4u 품절·단종 목록 확인 중...");
+                    var s = await Task.Run(() => StockSync.MarkedOff(x => { }));
+                    if (s.Count > 0) { soldCache = s; soldAt = DateTime.Now; }
+                }
+                return soldCache != null && soldCache.Contains((code ?? "").Trim());
+            }
+            catch { return false; }
+        }
+
         async void Pump()
         {
             if (pumping || paused) return;
@@ -358,6 +374,14 @@ namespace SalesTool
                     if (pendingUpdate != null) await ApplyPendingUpdate();
                     var job = jobs.FirstOrDefault(j => j.Status == "대기");
                     if (job == null) break;
+                    // msgood4u 품절·단종 상품은 초안을 만들지 않음 (목록은 6시간마다 새로 읽음)
+                    if (job.Pending == null && await IsSoldOutAsync(job.Code))
+                    {
+                        job.Status = "오류"; job.Step = null;
+                        job.Error = "msgood4u 에서 품절·단종인 상품이라 만들지 않았습니다. 다시 들어오면 [다시 만들기]를 누르세요.";
+                        Store.SaveJob(job); RefreshList();
+                        continue;
+                    }
                     job.Status = "진행 중"; job.Error = null; job.Results.Clear();
                     if (job.OrderMode == null) job.OrderMode = set.OrderMode;
                     RefreshList();

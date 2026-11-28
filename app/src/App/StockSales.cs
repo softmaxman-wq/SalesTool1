@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -43,6 +43,25 @@ namespace SalesTool
                 wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0";
                 return Encoding.UTF8.GetString(wc.DownloadData(url));
             }
+        }
+
+        // msgood4u 전체 상품 목록에서 '단종'·'품절' 표시가 붙은 상품번호 (단종은 품절 목록에 안 나오는 경우가 많아 따로 읽음)
+        public static HashSet<string> MarkedOff(Action<string> log)
+        {
+            var set = new HashSet<string>();
+            string prevFirst = null;
+            for (int p = 1; p <= 200; p++)
+            {
+                log("msgood4u 전체 상품 목록 읽는 중... " + p + "쪽");
+                string html = Fetch(Base + "/html/goods/goods_list.php?unit_page=100&page=" + p);
+                var items = Regex.Matches(html, @"상품코드\s*<span>([0-9-]+)</span>.*?<div class='tag-box'>(.*?)</div>", RegexOptions.Singleline);
+                if (items.Count == 0 || items[0].Groups[1].Value == prevFirst) break;
+                prevFirst = items[0].Groups[1].Value;
+                foreach (Match m in items)
+                    if (m.Groups[2].Value.Contains("icon_sellout") || m.Groups[2].Value.Contains("icon_danjong")) set.Add(m.Groups[1].Value);
+                System.Threading.Thread.Sleep(300);
+            }
+            return set;
         }
 
         // msgood4u 품절·단종 상품번호 전체
