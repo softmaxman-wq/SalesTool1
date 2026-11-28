@@ -271,6 +271,11 @@ namespace SalesTool
             autoUpdateTimer.Tick += async (s, e) => await CheckUpdateWhenIdleAsync();
             autoUpdateTimer.Start();
 
+            // 켜자마자 새 버전부터 확인 (상품을 만들다 멈추는 문제가 있어도 고친 버전이 먼저 들어오게)
+            Status("새 버전 확인 중...");
+            try { var chk = CheckUpdateWhenIdleAsync(); await Task.WhenAny(chk, Task.Delay(15000)); if (updating) await Task.WhenAny(chk, Task.Delay(180000)); } catch { }   // 업데이트 받는 중이면 끝날 때까지 (성공하면 다시 켜짐)
+            Status("");
+
             Pump();
         }
 

@@ -147,19 +147,24 @@ namespace SalesTool
         public static string LimitRepeats(string name, string seed)
         {
             var words = Regex.Split(name ?? "", @"\s+").Where(w => w.Length > 0).ToList();
+            // 똑같은 단어가 두 번 이상이면 처음 것만 (띄어쓴 검색어 '장에 가스 유산균'이 '유산균'을 하나 더 넣는 경우)
+            //  → 이걸 안 하면 같은 단어를 다 남겨 아래 반복이 끝나지 않음 (v1.9.0까지 4477 상품명 만들기 멈춤)
+            var seen = new HashSet<string>();
+            words = words.Where(w => seen.Add(Key(w))).ToList();
             string sk = Key(seed);
-            for (bool changed = true; changed; )
+            for (int guard = 0; guard < 100; guard++)
             {
-                changed = false;
+                bool changed = false;
                 foreach (var root in words.Select(Key).Where(r => r.Length >= 2).Distinct().OrderBy(r => r.Length).ToList())
                 {
-                    var with = words.Where(w => Key(w).Contains(root)).ToList();
+                    var with = Enumerable.Range(0, words.Count).Where(i => Key(words[i]).Contains(root)).ToList();
                     if (with.Count <= 2) continue;
-                    // 남길 2개: 시작 단어 그 자체 → 그다음 앞쪽부터
-                    var keep = with.Where(w => Key(w) == sk).Concat(with).Distinct().Take(2).ToList();
-                    words = words.Where(w => !with.Contains(w) || keep.Contains(w)).ToList();
+                    // 남길 2개: 시작 단어 그 자체 → 그다음 앞쪽부터 (자리 번호로 골라 꼭 2개만 남김)
+                    var keep = with.Where(i => Key(words[i]) == sk).Concat(with).Distinct().Take(2).ToList();
+                    words = words.Where((w, i) => !with.Contains(i) || keep.Contains(i)).ToList();
                     changed = true; break;
                 }
+                if (!changed) break;
             }
             return string.Join(" ", words);
         }
