@@ -14,7 +14,7 @@ namespace SalesTool
     //  사전 파일은 깃허브·업데이트 파일에 안 들어감 (PC마다 그 사장님 자료). 다른 사장님 PC에 복사하지 말 것 — 각자 [내 판매 자료 넣기]로 자기 엑셀을 넣음
     //  - 광고 분류: 쿠팡 광고로 실제 주문이 난 검색어(o = 주문수). 검증된 말이라 맨 앞. 광고브랜드(경쟁 브랜드 검색어)는 광고 입찰용으로만 두고 상품명에는 안 씀
     public class BookKw { public string w; public long v; public long t = -1; public string c; public int o; }
-    public class BookTopic { public string m; public List<string> codes = new List<string>(); public string cat; public List<BookKw> kws = new List<BookKw>(); public List<string> names = new List<string>(); }
+    public class BookTopic { public string m; public string mk; public List<string> codes = new List<string>(); public string cat; public List<BookKw> kws = new List<BookKw>(); public List<string> names = new List<string>(); }
     public class BookData { public string source; public List<BookTopic> topics = new List<BookTopic>(); }
 
     public static class KeywordBook
@@ -46,6 +46,21 @@ namespace SalesTool
 
         static string BaseCode(string c) { return Regex.Replace(c ?? "", @"-\d+$", ""); }
 
+        // 이 PC 사장님 키워드 세팅의 쿠팡 검색어 중 이 상품번호 것 (판매 자료 넣기의 쿠팡 시트, 넣은 순서대로)
+        public static List<string> CoupangTerms(Job job)
+        {
+            var res = new List<string>();
+            var d = Data; if (d.topics == null) return res;
+            string code = job.Code ?? "";
+            foreach (var t in d.topics.Where(x => x.mk == "c"))
+            {
+                bool mine = t.codes != null && t.codes.Any(c => c == code || (BaseCode(code).Length >= 4 && BaseCode(c) == BaseCode(code)));
+                if (!mine) continue;
+                foreach (var kw in t.kws ?? new List<BookKw>()) if (!string.IsNullOrWhiteSpace(kw.w) && !res.Contains(kw.w)) res.Add(kw.w);
+            }
+            return res;
+        }
+
         // 이 상품에 쓸 사전 검색어 (FromBook = true, 같은 상품번호 묶음이면 BookMine)
         public static List<KwRow> Candidates(Job job, string seed, string coreWord)
         {
@@ -60,6 +75,8 @@ namespace SalesTool
             {
                 string kk = Key(k.w);
                 if (kk.Length < 2 || k.c == "해시태그" || k.c == "광고브랜드" || Naming.IsKnownBrand(k.w ?? "")) return;
+                // 띄어 쓴 한글 문구(쿠팡 검색어 '50대 여성 유산균'·'장에 가스 유산균')는 네이버 상품명 후보로 안 씀 (쿠팡 검색어로만)
+                if (Regex.IsMatch((k.w ?? "").Trim(), @"[가-힣]\S*\s+\S")) return;
                 KwRow r;
                 if (!res.TryGetValue(kk, out r)) { r = new KwRow { Word = (k.w ?? "").Trim(), Volume = k.v, Total = k.t, Mentioned = true, FromBook = true }; res[kk] = r; }
                 if (mine) r.BookMine = true;

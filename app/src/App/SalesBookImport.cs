@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -46,7 +46,7 @@ namespace SalesTool
                     if (code == "") { var m2 = Regex.Match(get("^상품명|판매.*상품명|팔린.*상품명"), @"^(\d{4,5}(-\d)?)\s"); if (m2.Success) code = m2.Groups[1].Value; }
                     string key = market + ":" + code;
                     BookTopic t;
-                    if (!topics.TryGetValue(key, out t)) { t = new BookTopic { m = Mark, cat = src }; if (code != "") t.codes.Add(code); topics[key] = t; }
+                    if (!topics.TryGetValue(key, out t)) { t = new BookTopic { m = Mark, mk = market, cat = src }; if (code != "") t.codes.Add(code); topics[key] = t; }
                     string name = get("^상품명|판매.*상품명|팔린.*상품명");
                     if (name.Length >= 4 && !t.names.Contains(name)) { t.names.Add(name); nameN++; }
                     foreach (var w in Regex.Split(get("검색어|키워드"), @"\s*[,/|]\s*").Select(x => x.Trim()).Where(x => x.Length >= 2))

@@ -1703,6 +1703,19 @@ namespace SalesTool
                     // 4순위: 그래도 20개가 안 되면 쿠팡 자동완성 실제 검색어로 (앞 샵이 안 쓴 말 먼저)
                     foreach (var w in autoPool.Where(x => !tags1.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags2.Contains(x, StringComparer.OrdinalIgnoreCase)).Concat(autoPool)) { if (tags3.Count >= 20) break; if (seen3.Add(w)) tags3.Add(w); }
 
+                    // 이 PC 사장님 키워드 세팅(판매 자료 넣기의 쿠팡 시트)에 이 상품번호로 적어 둔 쿠팡 검색어를 앞에 둠
+                    //  → PC마다(사장님마다) 쿠팡 검색어가 달라짐. #1·#2·#3 샵에 번갈아 나눠 넣고, 나머지는 원래 방식으로 채움
+                    //  나이 말(50대·60대)·세대(3세대)의 숫자는 괜찮음. 그 밖의 안전 검사(브랜드·질병·약·형태·숫자)는 그대로
+                    Func<string, bool> ownOk = t => t.Length >= 2 && t.Length <= 20 && fits(t) && !banned.Any(b => Key(t).Contains(b)) && !Naming.IsMedicine(t) && !Naming.IsRisky(t)
+                        && numsOk(Regex.Replace(t, @"\d0대|\d세대", "")) && !otherBrand(t) && claimOk(t) && !subs.Any(x => Key(t).Contains(x)) && MethodClaimOk(job, t);
+                    var own = KeywordBook.CoupangTerms(job).Select(t => Regex.Replace(t ?? "", @"\s+", " ").Trim()).Where(ownOk).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+                    if (own.Count > 0)
+                    {
+                        Func<List<string>, int, List<string>> mix = (lst, s) => own.Where((t, i) => i % 3 == s).Concat(lst).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+                        tags1 = mix(tags1, 0); tags2 = mix(tags2, 1); tags3 = mix(tags3, 2);
+                        job.Results.Add("쿠팡 검색어: 이 PC 키워드 세팅의 검색어 " + own.Count + "개를 샵 #1·#2·#3 앞쪽에 나눠 넣었습니다");
+                    }
+
                     // Job 객체에 3개 쿠팡 샵 태그 각각 저장
                     job.CoupangTags1 = tags1;
                     job.CoupangTags2 = tags2;
