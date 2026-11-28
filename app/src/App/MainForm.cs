@@ -138,7 +138,18 @@ namespace SalesTool
             leftButtons.Controls.AddRange(new Control[] {
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
                 Btn("목록에서 지우기", RemoveSelected),
-                Btn("폴더 열기", () => { var j = Selected(); string d = j != null ? Store.JobDir(j.Code) : Store.JobsDir; Directory.CreateDirectory(d); Process.Start("explorer.exe", "\"" + d + "\""); }) });
+                Btn("폴더 열기", () => { var j = Selected(); string d = j != null ? Store.JobDir(j.Code) : Store.JobsDir; Directory.CreateDirectory(d); Process.Start("explorer.exe", "\"" + d + "\""); }),
+                Btn("검토 대기 엑셀로", () =>
+                {
+                    try
+                    {
+                        string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "검토대기_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".xlsx");
+                        string r = ReviewExport.Export(jobs, f);
+                        Status("검토 대기 상품을 엑셀로 저장했습니다: " + r);
+                        Process.Start("explorer.exe", "/select,\"" + f + "\"");
+                    }
+                    catch (Exception ex) { MessageBox.Show(this, "엑셀로 저장하지 못했습니다: " + ex.Message, Text); }
+                }) });
             // 작업 화면: 프로그램이 네이버 쇼핑·쿠팡을 읽는 브라우저 (가격비교 화면은 보여야 읽히므로 늘 보이는 곳에 둠)
             naverView = new WebView2 { Dock = DockStyle.Fill };
             var workHead = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, Padding = new Padding(4, 3, 4, 0), WrapContents = false, BackColor = Color.FromArgb(240, 244, 250) };
