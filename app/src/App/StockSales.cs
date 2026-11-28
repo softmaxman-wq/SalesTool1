@@ -50,6 +50,7 @@ namespace SalesTool
         {
             var set = new HashSet<string>();
             string prevFirst = null;
+            int seen = 0;
             for (int p = 1; p <= 200; p++)
             {
                 log("msgood4u 전체 상품 목록 읽는 중... " + p + "쪽");
@@ -57,10 +58,13 @@ namespace SalesTool
                 var items = Regex.Matches(html, @"상품코드\s*<span>([0-9-]+)</span>.*?<div class='tag-box'>(.*?)</div>", RegexOptions.Singleline);
                 if (items.Count == 0 || items[0].Groups[1].Value == prevFirst) break;
                 prevFirst = items[0].Groups[1].Value;
+                seen += items.Count;
                 foreach (Match m in items)
                     if (m.Groups[2].Value.Contains("icon_sellout") || m.Groups[2].Value.Contains("icon_danjong")) set.Add(m.Groups[1].Value);
                 System.Threading.Thread.Sleep(300);
             }
+            // 목록을 끝까지 못 읽었으면(사이트 오류 등) 일부만으로 판단하지 않음 → 단종으로 품절 처리한 상품이 잘못 판매 재개되지 않게
+            if (seen < 1000) throw new Exception("msgood4u 전체 상품 목록을 다 읽지 못했습니다 (" + seen + "개). 잠시 후 다시 해 주세요.");
             return set;
         }
 
@@ -80,6 +84,10 @@ namespace SalesTool
                     if (m.Groups[2].Value.Contains("icon_sellout") || m.Groups[2].Value.Contains("icon_danjong")) set.Add(m.Groups[1].Value);
                 System.Threading.Thread.Sleep(300);
             }
+            // 단종 상품은 품절 목록에 안 나오는 경우가 많아 전체 상품 목록의 '단종' 표시도 더함
+            int before = set.Count;
+            set.UnionWith(MarkedOff(log));
+            log("msgood4u 전체 목록에서 단종·품절 " + (set.Count - before) + "개 더 찾음");
             return set;
         }
 
