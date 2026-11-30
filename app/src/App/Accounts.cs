@@ -99,7 +99,7 @@ namespace SalesTool
                                : job.CoupangTags;
 
                 p.SearchTags.Clear();
-                p.SearchTags.AddRange(targetTags);
+                p.SearchTags.AddRange(TagClean.Clean(targetTags));
 
                 foreach (int n in plan.Counts(plan.NaverCounts).Where(n => n <= 2))
                 {

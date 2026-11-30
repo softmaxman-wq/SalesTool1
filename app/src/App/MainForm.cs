@@ -82,6 +82,8 @@ namespace SalesTool
             // 예전 규칙으로 만든 초안(아직 등록 전)은 프로그램이 알아서 새 규칙으로 다시 만듦
             foreach (var j in jobs.Where(j => j.Status == "검토 대기" && j.RulesVersion < Pipeline.RulesVersion))
             { j.Status = "대기"; j.Pending = null; j.Step = "새 규칙으로 다시 만듦"; Store.SaveJob(j); }
+            // 이미 만든 초안의 쿠팡 검색어도 정리 (추천·효과·효능 빼기, 띄어쓰기만 다른 것 하나만)
+            foreach (var j in jobs.Where(j => j.Status != "등록 완료")) { if (TagClean.Fix(j)) Store.SaveJob(j); }
 
             // ── 위: 상품번호 넣기
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8, 8, 8, 0), WrapContents = false };

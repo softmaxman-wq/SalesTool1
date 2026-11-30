@@ -1717,6 +1717,11 @@ namespace SalesTool
                     }
 
                     // Job 객체에 3개 쿠팡 샵 태그 각각 저장
+                    // 추천·효과·효능 검색어 빼고, 띄어쓰기만 다른 검색어는 하나만 (줄어든 만큼 남은 후보로 채움)
+                    var refill = autoPool.Concat(semiSafePool).Concat(risingWords).Concat(emergencyPool).ToList();
+                    tags1 = TagClean.Clean(tags1, refill.Where(x => !tags2.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags3.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    tags2 = TagClean.Clean(tags2, refill.Where(x => !tags1.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags3.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    tags3 = TagClean.Clean(tags3, refill.Where(x => !tags1.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags2.Contains(x, StringComparer.OrdinalIgnoreCase)));
                     job.CoupangTags1 = tags1;
                     job.CoupangTags2 = tags2;
                     job.CoupangTags3 = tags3;
@@ -1727,7 +1732,7 @@ namespace SalesTool
                 }
                 catch
                 {
-                    job.CoupangTags = tags.Where(t => fitsAll(t)).Take(20).ToList();
+                    job.CoupangTags = TagClean.Clean(tags.Where(t => fitsAll(t))).Take(20).ToList();
                     KeywordLedger.Record(job.Code, null, job.CoupangTags);
                 }
             }
