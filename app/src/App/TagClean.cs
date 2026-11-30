@@ -12,8 +12,59 @@ namespace SalesTool
     {
         static readonly Regex Drop = new Regex("추천|효과|효능");
 
+        // 정보를 찾는 말(유산균종류·먹는시간·복용법·구매1위제품)과 영어 조각(PRO)
+        static readonly Regex Junk = new Regex("종류|먹는시간|복용시간|섭취시간|복용법|먹는법|섭취법|먹는방법|부작용|가격|순위|후기|차이|1위|최저가|고르는법|파는곳|판매처");
+        // 질병·약 말 (#1·#3 샵 검색어에서 뺌)
+        static readonly Regex DiseaseRe = new Regex("변비|설사|장염|아토피|과민성|증후군|치료|처방|약국|알약|질염|비염|염증|당뇨|혈당|혈압|탈모|다이어트|통증|증상|위염|역류|궤양|헬리코박터|콜레스테롤");
+
         public static string Key(string t) { return Regex.Replace(t ?? "", @"\s+", "").ToLowerInvariant(); }
-        public static bool Ok(string t) { return !string.IsNullOrWhiteSpace(t) && !Drop.IsMatch(Key(t)); }
+        public static bool Ok(string t)
+        {
+            if (string.IsNullOrWhiteSpace(t)) return false;
+            string k = Key(t);
+            if (Drop.IsMatch(k) || Junk.IsMatch(k)) return false;
+            if (Regex.IsMatch(k, "^[a-z]{1,3}$")) return false;   // PRO 같은 짧은 영어 조각
+            return true;
+        }
+        public static bool Disease(string t) { return DiseaseRe.IsMatch(Key(t)); }
+
+        // 영어+숫자 낱말(bnr17)의 한 글자 틀린 꼴(bmr17)을 찾음: 덜 나온 쪽을 오타로
+        public static HashSet<string> TypoTokens(IEnumerable<string> texts, string productText)
+        {
+            var cnt = new Dictionary<string, int>();
+            foreach (var t in texts ?? Enumerable.Empty<string>())
+                foreach (Match m in Regex.Matches((t ?? "").ToLowerInvariant(), @"[a-z]+-?\d+[a-z]*"))
+                { int c; cnt.TryGetValue(m.Value, out c); cnt[m.Value] = c + 1; }
+            string pt = (productText ?? "").ToLowerInvariant();
+            var bad = new HashSet<string>();
+            var toks = cnt.Keys.ToList();
+            foreach (var a in toks) foreach (var b in toks)
+            {
+                if (a == b || a.Length != b.Length || a.Zip(b, (x, y) => x != y).Count(z => z) != 1) continue;
+                bool aIn = pt.Contains(a), bIn = pt.Contains(b);
+                if (aIn && !bIn) bad.Add(b);
+                else if (!aIn && !bIn && cnt[a] > cnt[b]) bad.Add(b);
+            }
+            return bad;
+        }
+        public static bool HasToken(string t, HashSet<string> toks)
+        {
+            if (toks == null || toks.Count == 0) return false;
+            return Regex.Matches((t ?? "").ToLowerInvariant(), @"[a-z]+-?\d+[a-z]*").Cast<Match>().Any(m => toks.Contains(m.Value));
+        }
+
+        // 한 샵 검색어 만들기: start 를 정리(keep 통과·avoid 에 없는 것) → pool 에서 avoid 에 없는 말로 채움 → 그래도 모자라면 avoid 도 허용
+        public static List<string> Build(IEnumerable<string> start, Func<string, bool> keep, IEnumerable<string> pool, HashSet<string> avoid, int max = 20)
+        {
+            avoid = avoid ?? new HashSet<string>();
+            var outp = Clean(start).Where(t => keep(t) && !avoid.Contains(Key(t))).Take(max).ToList();
+            var seen = new HashSet<string>(outp.Select(Key));
+            var pl = (pool ?? Enumerable.Empty<string>()).Select(x => Regex.Replace(x ?? "", @"\s+", " ").Trim())
+                .Where(t => t.Length >= 2 && t.Length <= 20 && Ok(t) && keep(t)).ToList();
+            foreach (var t in pl) { if (outp.Count >= max) break; if (!avoid.Contains(Key(t)) && seen.Add(Key(t))) outp.Add(t); }
+            foreach (var t in pl) { if (outp.Count >= max) break; if (seen.Add(Key(t))) outp.Add(t); }
+            return outp;
+        }
 
         public static List<string> Clean(IEnumerable<string> tags)
         {

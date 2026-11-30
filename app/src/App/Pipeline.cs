@@ -1718,10 +1718,18 @@ namespace SalesTool
 
                     // Job 객체에 3개 쿠팡 샵 태그 각각 저장
                     // 추천·효과·효능 검색어 빼고, 띄어쓰기만 다른 검색어는 하나만 (줄어든 만큼 남은 후보로 채움)
-                    var refill = autoPool.Concat(semiSafePool).Concat(risingWords).Concat(emergencyPool).ToList();
-                    tags1 = TagClean.Clean(tags1, refill.Where(x => !tags2.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags3.Contains(x, StringComparer.OrdinalIgnoreCase)));
-                    tags2 = TagClean.Clean(tags2, refill.Where(x => !tags1.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags3.Contains(x, StringComparer.OrdinalIgnoreCase)));
-                    tags3 = TagClean.Clean(tags3, refill.Where(x => !tags1.Contains(x, StringComparer.OrdinalIgnoreCase) && !tags2.Contains(x, StringComparer.OrdinalIgnoreCase)));
+                    //  #1·#3 은 질병·약 말(변비·설사·장염·약국·다이어트…)도 뺌 (#2 유명인·브랜드 샵은 그대로)
+                    //  PRO·유산균종류·먹는시간 같은 말, bnr17 의 오타(bmr17)도 뺌
+                    //  #3 은 #1·#2 에 든 말을 피하고, 모자라면 다른 후보(네이버 키워드 표 포함)로 20개까지 채움
+                    var kwWords = job.Keywords.Concat(job.Concern ?? new List<KwRow>()).Where(r => r.Excluded == null && !r.OtherCategory).Select(r => r.Word);
+                    var refill = autoPool.Concat(semiSafePool).Concat(risingWords).Concat(emergencyPool).Concat(allFallback).Concat(kwWords)
+                        .Where(w => !string.IsNullOrWhiteSpace(w) && relevant(w) && riskWhy(w) == null && fitsAll(w)).ToList();
+                    var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
+                    Func<string, bool> keepSafe = t => !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.HasToken(t, typoToks);
+                    Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks);
+                    tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
+                    tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
+                    tags3 = TagClean.Build(tags3, keepSafe, refill, new HashSet<string>(tags1.Concat(tags2).Select(TagClean.Key)));
                     job.CoupangTags1 = tags1;
                     job.CoupangTags2 = tags2;
                     job.CoupangTags3 = tags3;

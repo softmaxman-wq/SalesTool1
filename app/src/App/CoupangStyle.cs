@@ -112,6 +112,7 @@ namespace SalesTool
             Func<string, bool> plain = w => pwSet.Contains(w) || Regex.IsMatch(Key(w), "^(유산균|프로바이오틱스|프리바이오틱스|캡슐|분말|정|포|probiotics)$") || Key(w) == Key(seedHead);
             Func<List<string>, string, bool> inside = (ps, w) => !plain(w) && ps.Any(x => Key(x) != Key(w) && Key(x).Contains(Key(w)));
             var used = new HashSet<string>();
+            var usedW = new HashSet<string>();   // 앞 계정 쿠팡 이름에 쓴 말: 다음 계정은 안 쓴 말부터 (#1·#2·#3 이 거의 같아지지 않게)
             int i = Naming.PcShift + Naming.PcStyle * 3;   // PC마다 상품명 번호만큼 돌림 (0 = 원래)
             foreach (var k in cKeys)
             {
@@ -120,6 +121,12 @@ namespace SalesTool
                 head = head.Where(w => !inside(head, w)).ToList();
                 if (seedHead.Length >= 2 && !head.Any(x => Key(x).Contains(Key(seedHead)))) head.Insert(0, seedHead);   // 시작 단어(홍화씨유)는 꼭
                 var rest = bodyW.Skip(i * 3 % Math.Max(1, bodyW.Count)).Concat(bodyW.Take(i * 3 % Math.Max(1, bodyW.Count))).ToList();
+                if (usedW.Count > 0)
+                {
+                    var dropped = head.Where(w => !plain(w) && usedW.Contains(Key(w))).ToList();
+                    head = head.Where(w => !dropped.Contains(w)).ToList();
+                    rest = rest.Where(w => !usedW.Contains(Key(w))).Concat(rest.Where(w => usedW.Contains(Key(w)))).Concat(dropped).ToList();
+                }
                 var e = eng.Skip(i % Math.Max(1, eng.Count)).Concat(eng.Take(i % Math.Max(1, eng.Count))).ToList();
                 var parts = new List<string>(head);
                 Action<string> add = w => { if (w == null || parts.Any(x => Key(x) == Key(w)) || inside(parts, w)) return; if ((string.Join(" ", parts) + " " + w).Length > Max) return; parts.Add(w); };
@@ -133,6 +140,7 @@ namespace SalesTool
                 string res = string.Join(" ", parts);
                 if (used.Contains(res) && parts.Count > 3) { var t = parts.Skip(1).ToList(); t = t.Skip(2).Concat(t.Take(2)).ToList(); res = string.Join(" ", parts.Take(1).Concat(t)); }
                 used.Add(res);
+                foreach (var w in Regex.Split(res, @"\s+")) if (w.Length > 0 && !plain(w)) usedW.Add(Key(w));
                 job.Names[k] = res;
                 i++;
             }
