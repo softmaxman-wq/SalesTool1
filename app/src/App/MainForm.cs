@@ -283,6 +283,11 @@ namespace SalesTool
             var autoUpdateTimer = new System.Windows.Forms.Timer { Interval = 10 * 60 * 1000 };
             autoUpdateTimer.Tick += async (s, e) => await CheckUpdateWhenIdleAsync();
             autoUpdateTimer.Start();
+            // 한 번만: 2026-12-01 오전 11시에 검토 대기인 유산균 건강기능식품을 새 규칙(쿠팡 검색어 정리 등)으로 다시 만듦
+            //  (11시에 꺼져 있었으면 다음에 켤 때 한 번)
+            var onceTimer = new System.Windows.Forms.Timer { Interval = 60 * 1000 };
+            onceTimer.Tick += (s, e) => RedoProbioticsOnce();
+            onceTimer.Start();
 
             // 켜자마자 새 버전부터 확인 (상품을 만들다 멈추는 문제가 있어도 고친 버전이 먼저 들어오게)
             Status("새 버전 확인 중...");
@@ -460,6 +465,24 @@ namespace SalesTool
                     await CheckUpdateWhenIdleAsync();
                 });
             }
+        }
+
+        public static bool IsProbioticHealth(Job j)
+        {
+            return j.Health && Regex.IsMatch((j.Name ?? "") + " " + (j.Seed ?? ""), "유산균|프로바이오|프리바이오|신바이오|포스트바이오|락토|비피더스|probiotic", RegexOptions.IgnoreCase);
+        }
+
+        void RedoProbioticsOnce()
+        {
+            const string key = "redo_probiotics_20261201_1100";
+            if (DateTime.Now < new DateTime(2026, 12, 1, 11, 0, 0)) return;
+            if (set.OnceDone == null) set.OnceDone = new List<string>();
+            if (set.OnceDone.Contains(key)) return;
+            var list = jobs.Where(j => j.Status == "검토 대기" && IsProbioticHealth(j)).ToList();
+            set.OnceDone.Add(key); Store.Save(Store.SettingsPath, set);
+            foreach (var j in list) { j.Step = "11시 예약: 새 규칙으로 다시 만듦"; ResetJob(j); }
+            Status("예약 작업: 검토 대기였던 유산균 건강기능식품 " + list.Count + "개를 새 규칙으로 다시 만듭니다.");
+            if (list.Count > 0) { Phone("검토 대기 유산균 건강기능식품 " + list.Count + "개를 새 규칙으로 다시 만들기 시작합니다."); Pump(); }
         }
 
         void ResetJob(Job j)

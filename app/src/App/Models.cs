@@ -141,7 +141,8 @@ namespace SalesTool
         // PC마다 상품명 번호 (처음 켤 때 정함, 0 = 원래 방식). 같은 상품·같은 사업자 번호라도 PC마다 상품명 짜임·단어 순서가 달라짐
         public int PcStyle = -1;
         public string GithubRepo = "softmaxman-wq/SalesTool1";              // GitHub 저장소 (owner/repo) 자동 업데이트용
-        public bool AutoUpdateCheck = true;         // 시작 시 자동 업데이트 확인
+        public bool AutoUpdateCheck = true;
+        public List<string> OnceDone = new List<string>();   // 한 번만 하는 예약 작업 중 이미 한 것         // 시작 시 자동 업데이트 확인
         public bool AutoAiImage = false;            // 대기열 상품 등록 시 AI 3D 대표이미지 자동 생성
         public string SharedFolder = "";            // 공유 키워드 기록 폴더 경로 (예: 구글 드라이브 폴더)
         public List<AccountPlan> Accounts = new List<AccountPlan>
