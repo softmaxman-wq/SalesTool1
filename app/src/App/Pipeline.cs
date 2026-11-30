@@ -1725,7 +1725,7 @@ namespace SalesTool
                     var refill = autoPool.Concat(semiSafePool).Concat(risingWords).Concat(emergencyPool).Concat(allFallback).Concat(kwWords)
                         .Where(w => !string.IsNullOrWhiteSpace(w) && relevant(w) && riskWhy(w) == null && fitsAll(w)).ToList();
                     var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
-                    Func<string, bool> keepSafe = t => !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.HasToken(t, typoToks);
+                    Func<string, bool> keepSafe = t => !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
                     Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks);
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
                     tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));

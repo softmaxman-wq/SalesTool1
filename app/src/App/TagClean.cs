@@ -13,7 +13,7 @@ namespace SalesTool
         static readonly Regex Drop = new Regex("추천|효과|효능");
 
         // 정보를 찾는 말(유산균종류·먹는시간·복용법·구매1위제품)과 영어 조각(PRO)
-        static readonly Regex Junk = new Regex("종류|먹는시간|복용시간|섭취시간|복용법|먹는법|섭취법|먹는방법|부작용|가격|순위|후기|차이|1위|최저가|고르는법|파는곳|판매처");
+        static readonly Regex Junk = new Regex("종류|먹는시간|복용시간|섭취시간|복용법|먹는법|섭취법|먹는방법|부작용|가격|순위|후기|차이|1위|최저가|고르는법|파는곳|판매처|비교|성분|분양|스타터|먹이|홈쇼핑|요구르트|요거트");
         // 질병·약 말 (#1·#3 샵 검색어에서 뺌)
         static readonly Regex DiseaseRe = new Regex("변비|설사|장염|아토피|과민성|증후군|치료|처방|약국|알약|질염|비염|염증|당뇨|혈당|혈압|탈모|다이어트|통증|증상|위염|역류|궤양|헬리코박터|콜레스테롤");
 
@@ -26,7 +26,10 @@ namespace SalesTool
             if (Regex.IsMatch(k, "^[a-z]{1,3}$")) return false;   // PRO 같은 짧은 영어 조각
             return true;
         }
-        public static bool Disease(string t) { return DiseaseRe.IsMatch(Key(t)); }
+        public static bool Disease(string t) { return DiseaseRe.IsMatch(Key(t)) || Regex.IsMatch(" " + (t ?? "") + " ", @"\s약\s"); }
+        // 유명인·의사·약사 말 (#2 샵 몫이라 #1·#3 에는 안 넣음)
+        static readonly Regex PersonRe = new Regex("유재석|강호동|신동엽|이만기|송가인|임영웅|정동원|장민호|영탁|이찬원|김종국|아이유|여에스더|오은영|이경제|이시형|서재걸|권오중|남재현|박용우|유태우|홍혜걸|고약사|약들약|리틀약사|정세연|김연아|김소형|김오곤|이승남|한가인|오한진|이은지|의사|약사|한의사|닥터|원장|교수|박사|명의");
+        public static bool Person(string t) { return PersonRe.IsMatch(Key(t)); }
 
         // 영어+숫자 낱말(bnr17)의 한 글자 틀린 꼴(bmr17)을 찾음: 덜 나온 쪽을 오타로
         public static HashSet<string> TypoTokens(IEnumerable<string> texts, string productText)
