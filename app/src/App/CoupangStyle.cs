@@ -75,7 +75,8 @@ namespace SalesTool
                 if (k.Length < 2 || typos.Contains(k)) return false;
                 if (StoreStyle.Junk.Contains(w)) return false;
                 if (Regex.IsMatch(w, "코스트코|약국|약사|의사|병원")) return false;
-                if (Regex.IsMatch(w, @"^\d+\s*(박스|개|세트|통|병)$")) return false;   // 묶음 수(2박스·2개)는 이름에 넣지 않음
+                if (Regex.IsMatch(w, @"^\d+\s*(박스|개|세트|통|병)$")) return false;
+                if (Regex.IsMatch(w, @"\d+\s*(개월분|개월|일분)")) return false;   // 기간(2개월분)은 쿠팡 상품명에 안 씀   // 묶음 수(2박스·2개)는 이름에 넣지 않음
                 var eok = Regex.Match(w, @"(\d+)억"); if (eok.Success && !Regex.IsMatch(name, eok.Groups[1].Value + @"\s*억")) return false;   // 상품에 없는 균수(900억 상품의 100억)
                 if (Naming.IsInfoQuery(w) || Naming.IsDisease(w)) return false;
                 if (StoreStyle.Weak.Contains(w)) return false;
@@ -100,7 +101,7 @@ namespace SalesTool
             var eng = English.Where(e => Regex.IsMatch(name + " " + (job.Seed ?? ""), e[0], RegexOptions.IgnoreCase))   // 상품명·시작 단어에 있는 원료만 (상세 원료표의 부원료는 안 봄)
                 .Select(e => e[1]).Distinct().Where(x => !pro || x == "Probiotics").ToList();   // 유산균 상품엔 Probiotics만 (Garcinia·Zinc는 다른 카테고리로 잡힘)
             var months = Regex.Match(name, @"(\d+)\s*개월");
-            string period = months.Success ? months.Groups[1].Value + "개월분" : null;
+            string period = null;   // ○개월분은 상품명에 넣지 않음 (사장님 지시)
 
             // 유산균 상품: 네이버 상품명의 용도 조합어·균 이름·영어 학명(다이어트유산균·뱃살·Lactobacillus Plantarum)을 먼저 씀
             var fromNaver = StoreStyle.Applies(job) ? job.Names.Where(kv => kv.Key.StartsWith("n")).OrderBy(kv => kv.Key).SelectMany(kv => Regex.Split(kv.Value ?? "", @"\s+")).ToList() : new List<string>();
