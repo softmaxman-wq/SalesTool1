@@ -1139,6 +1139,16 @@ namespace SalesTool
                 catch (Exception ex) { keys = "키 파일 오류: " + ex.Message; }
                 flow.Controls.Add(Row(use, bid, style, nt, ct, nc, cc, mgBtn, mgLabel, Note(keys)));
                 rows.Add(new AccountRowControls { Plan = a, Use = use, BusinessId = bid, Style = style, NaverTemplate = nt, CoupangTemplate = ct, NaverCounts = nc, CoupangCounts = cc });
+                // 계정 줄은 고치는 즉시 저장 ([저장]을 안 누르고 [msgood 로그인] 등을 눌러 화면이 다시 그려지면 입력이 사라지던 문제)
+                var plan = a;
+                EventHandler commit = (s, e) =>
+                {
+                    plan.Use = use.Checked; plan.BusinessId = bid.Text.Trim(); plan.NameStyle = Convert.ToString(style.SelectedItem);
+                    plan.NaverTemplate = nt.Text.Trim(); plan.CoupangTemplate = ct.Text.Trim(); plan.NaverCounts = nc.Text.Trim(); plan.CoupangCounts = cc.Text.Trim();
+                    try { Store.Save(Store.SettingsPath, set); } catch { }
+                };
+                use.CheckedChanged += commit; style.SelectedIndexChanged += commit;
+                foreach (var tb in new[] { bid, nt, ct, nc, cc }) tb.TextChanged += commit;
             }
             flow.Controls.Add(Note("사업자ID: PC 간 상품명 공유 기록에 남길 사업자 식별자 (예: 상호 또는 사업자번호).\n" +
                                    "상품명 스타일: 기본(키워드 순) / 브랜드 앞 / 효능 앞 / 함량 앞.\n" +
