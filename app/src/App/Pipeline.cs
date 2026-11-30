@@ -1724,8 +1724,21 @@ namespace SalesTool
                     var kwWords = job.Keywords.Concat(job.Concern ?? new List<KwRow>()).Where(r => r.Excluded == null && !r.OtherCategory).Select(r => r.Word);
                     var refill = autoPool.Concat(semiSafePool).Concat(risingWords).Concat(emergencyPool).Concat(allFallback).Concat(kwWords)
                         .Where(w => !string.IsNullOrWhiteSpace(w) && relevant(w) && riskWhy(w) == null && fitsAll(w)).ToList();
+                    // 검색량(네이버 월 30 넘게)이 나오는 말만 (#1·#3). 말을 이어 붙여 만든 검색어(○○ 여성유산균 캡슐)는 검색량이 없어 빠짐
+                    //  빈 자리는 이 상품 종류(유산균 등) 연관 키워드 중 검색량 큰 순으로 채움. 이 PC 키워드 세팅의 말은 그대로 둠
+                    Func<string, long> volOf = w => { long v; return volMap.TryGetValue(SearchAd.Clean(w ?? ""), out v) ? v : 0; };
+                    var ownKeys = new HashSet<string>(own.Select(TagClean.Key));
+                    Func<string, bool> hasVol = t => volOf(t) > 30 || ownKeys.Contains(TagClean.Key(t));
+                    string coreK = Key(CategoryCoreWord(job) ?? "");
+                    var broad = job.Keywords.Concat(job.Related ?? new List<KwRow>()).Concat(job.Concern ?? new List<KwRow>())
+                        .Where(r => !string.IsNullOrWhiteSpace(r.Word) && r.Excluded == null && !r.OtherCategory)
+                        .Select(r => r.Word).Where(w => volOf(w) > 30)
+                        .Where(w => relKeys.Any(x => Key(w).Contains(x)) || (coreK.Length >= 2 && Key(w).Contains(coreK)))
+                        .Where(w => personaFits(w) && !otherBrand(w) && riskWhy(w) == null && fitsAll(w))
+                        .OrderByDescending(volOf).ToList();
+                    refill = refill.Where(hasVol).OrderByDescending(volOf).Concat(broad).ToList();
                     var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
-                    Func<string, bool> keepSafe = t => !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
+                    Func<string, bool> keepSafe = t => hasVol(t) && !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
                     Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks);
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
                     tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
