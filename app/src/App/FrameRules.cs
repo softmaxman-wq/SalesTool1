@@ -33,7 +33,7 @@ namespace SalesTool
 
     public static class FrameRules
     {
-        const int Ver = 4;
+        const int Ver = 5;
         public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
         static FrameRuleBook book;
         static readonly object gate = new object();
@@ -115,11 +115,15 @@ namespace SalesTool
         static FrameRuleBook Defaults()
         {
             var b = new FrameRuleBook { Version = Ver };
+            // [상품명에 있는 말, 띠에 쓸 말, 상세·포장 글자에 있어야 할 기능성 내용]. "대상" = 먹는 사람 말이라 건강기능식품에는 안 씀
             foreach (var u in new[] {
-                new[] { "갱년기", "갱년기" }, new[] { @"위\s*(케어|건강|편|보호)", "위" }, new[] { "혈당", "혈당" },
-                new[] { "다이어트|체지방|슬림", "다이어트" }, new[] { "기억력", "기억력" }, new[] { "인지력", "인지력" },
-                new[] { "임산부|임신", "임산부" }, new[] { "여성|우먼|woman", "여성" }, new[] { "남성|맨즈|men", "남성" },
-                new[] { "키즈|어린이|아기|베이비", "어린이" }, new[] { "시니어|실버", "시니어" }, new[] { "면역", "면역" }, new[] { "배변", "배변" } })
+                new[] { "갱년기", "갱년기", @"갱년기\s*(여성|남성)?\s*의?\s*건강" }, new[] { @"위\s*(케어|건강|편|보호)", "위", @"위\s*(건강|점막)" },
+                new[] { "혈당", "혈당", @"혈당\s*(상승|조절|건강|개선)|식후\s*혈당" },
+                new[] { "다이어트|체지방|슬림", "다이어트", @"체지방\s*(감소|개선)" }, new[] { "기억력", "기억력", @"기억력\s*(개선|향상|에\s*도움)" },
+                new[] { "인지력", "인지력", @"인지\s*(력|기능)\s*(개선|향상|에\s*도움)" },
+                new[] { "면역", "면역", @"면역\s*(기능|력)?\s*(증진|개선|에\s*(필요|도움))" }, new[] { "배변", "배변", @"배변\s*활동" },
+                new[] { "임산부|임신", "임산부", "대상" }, new[] { "여성|우먼|woman", "여성", "대상" }, new[] { "남성|맨즈|men", "남성", "대상" },
+                new[] { "키즈|어린이|아기|베이비", "어린이", "대상" }, new[] { "시니어|실버", "시니어", "대상" } })
                 b.Uses.Add(u);
             b.Never.AddRange(new[] { "투입", "투 입", "넣", "원" });   // 500억 투입 = 넣은 수(보장 수 아님), 1억원 = 돈
             b.Kinds.AddRange(new[] {
@@ -163,7 +167,7 @@ namespace SalesTool
                     {
                         var mine = b.Kinds.Where(x => x.Learned || !d.Kinds.Any(y => y.Core == x.Core) && x.Core != "루테인 지아잔틴").ToList();
                         b.Kinds = d.Kinds.Concat(mine).ToList();
-                        foreach (var u in d.Uses) if (!b.Uses.Any(x => x[1] == u[1])) b.Uses.Add(u);
+                        b.Uses = d.Uses.Concat((b.Uses ?? new List<string[]>()).Where(x => x.Length > 1 && !d.Uses.Any(y => y[1] == x[1]))).ToList();
                         foreach (var n in d.Never) if (!b.Never.Contains(n)) b.Never.Add(n);
                         b.Version = Ver;
                     }
@@ -174,10 +178,19 @@ namespace SalesTool
             }
         }
 
-        public static string Use(string name)
+        // 띠 앞말 (위·갱년기…). 건강기능식품은 상세·포장에 그 기능성 내용이 있을 때만, 먹는 사람 말(여성·어린이)은 안 씀
+        public static string Use(string name, string all = "", bool health = false)
         {
             foreach (var u in Book.Uses)
-                try { if (Regex.IsMatch(name ?? "", u[0], RegexOptions.IgnoreCase)) return u[1]; } catch { }
+                try
+                {
+                    if (!Regex.IsMatch(name ?? "", u[0], RegexOptions.IgnoreCase)) continue;
+                    string need = u.Length > 2 ? u[2] : "";
+                    if (health && need == "대상") continue;
+                    if (health && need != "" && need != "대상" && !Regex.IsMatch(all ?? "", need, RegexOptions.IgnoreCase)) continue;
+                    return u[1];
+                }
+                catch { }
             return null;
         }
 
@@ -201,7 +214,7 @@ namespace SalesTool
                     try { if (k.Match != "" && !k.Learned && Regex.IsMatch(ft, k.Match, RegexOptions.IgnoreCase) && Allowed(all, k.Need, k.NotIf)) return k; } catch { }
                 return new FrameKind { Core = fn[0] };
             }
-            if (core == "") return new FrameKind { Core = "건강기능식품" };
+            if (core == "") return new FrameKind { Core = "" };   // 기능성인 말이 없으면 띠에 아무것도 안 씀
             if (core != original) return new FrameKind { Core = core };   // 일부만 남은 것은 배우지 않음
             // 조건이 안 맞아 빠진 종류(부원료 빌베리)는 이름에서 지우고, 배우지도 않음
             var blocked = Book.Kinds.Where(k => (!string.IsNullOrEmpty(k.Need) || !string.IsNullOrEmpty(k.NotIf)) && k.Core != "" && core.Contains(k.Core)).ToList();
@@ -209,7 +222,7 @@ namespace SalesTool
             {
                 foreach (var k in blocked) core = core.Replace(k.Core, " ");
                 core = Regex.Replace(core, @"\s+", " ").Trim();
-                return new FrameKind { Core = core == "" ? "건강기능식품" : core };
+                return new FrameKind { Core = core };
             }
             if (core == "" || core.Length > 12) return new FrameKind { Core = core };
             var nk = new FrameKind { Match = Regex.Escape(core), Core = core, Learned = true };

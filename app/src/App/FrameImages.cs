@@ -121,7 +121,7 @@ namespace SalesTool
             var kind = FrameRules.KindFor(name, seed, all);
             string core = FrameRules.CoreFor(kind, name + " " + rep, all);
             bool pro = core == "유산균";
-            string use = FrameRules.Use(name);
+            string use = FrameRules.Use(name, all, job.Health);
             string billion = pro ? Billion(name, rep, ocr) : null;
             string kindNum = null;
             if (pro)
@@ -149,6 +149,7 @@ namespace SalesTool
                     if (numHead != null || numSub != null) break;
                 }
             }
+            if (core == "") use = null;   // 종류 이름이 없으면 앞말도 안 씀
             f.Head = use != null ? use + " " + core
                    : pro ? (billion != null ? billion + " " + core : kindNum != null ? kindNum + " " + core : core)
                    : numHead ?? core;

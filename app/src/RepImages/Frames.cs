@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -186,9 +186,12 @@ namespace RepImages
             var chips = f.Chips.Take(3).ToList();
             Product(g, cut, new RectangleF(90, 50, 820, chips.Count > 0 ? 770 : 890), 0, true);
             float by = chips.Count > 0 ? 360 : 400;   // 띠는 가운데에
-            Fill(g, new RectangleF(60, by, 880, 200), Shade(acc, 1.15f));
             var inner = new RectangleF(80, by + 16, 840, 168);
-            Fill(g, inner, Shade(acc, 0.55f));
+            if (!string.IsNullOrWhiteSpace(f.Head))   // 띠에 쓸 기능성 말이 없으면 띠를 그리지 않음
+            {
+                Fill(g, new RectangleF(60, by, 880, 200), Shade(acc, 1.15f));
+                Fill(g, inner, Shade(acc, 0.55f));
+            }
             var tbox = Inset(inner, 40, 28); tbox.Width -= 130;   // 수량 표시는 띠 오른쪽 끝에 (상품 위에 두면 상품을 가림)
             Text(g, f.Head, round, tbox, Color.White, Shade(acc, 0.3f), 6);   // 띠: 상품 종류 이름 (위 유산균, 100억 유산균)
             if (chips.Count > 0)
@@ -299,8 +302,11 @@ namespace RepImages
             string line = f.Big != f.Head ? f.Big : string.Join(" · ", f.Chips.Take(2));
             if (string.IsNullOrEmpty(line)) line = f.Head;
             var box = new RectangleF(60, 845, 880, 95);
-            float w = TextWidth(g, line, square, box);
-            using (var b = new SolidBrush(Color.FromArgb(255, 220, 90))) g.FillRectangle(b, 500 - w / 2 - 12, 915, w + 24, 28);
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                float w = TextWidth(g, line, square, box);
+                using (var b = new SolidBrush(Color.FromArgb(255, 220, 90))) g.FillRectangle(b, 500 - w / 2 - 12, 915, w + 24, 28);
+            }
             Text(g, line, square, box, Ink, null, 0);
         }
 
