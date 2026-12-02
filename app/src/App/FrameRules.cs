@@ -96,7 +96,7 @@ namespace SalesTool
         }
 
         // 종류 이름 만들기: 기본 이름 + 같이 든 성분 (루테인이 없으면 같이 든 성분만: 아스타잔틴)
-        public static string CoreFor(FrameKind k, string text, string all = null)
+        public static string CoreFor(FrameKind k, string text, string all = null, bool health = true)
         {
             if (k.Adds == null || k.Adds.Count == 0) return k.Core;
             var words = new List<string>();
@@ -104,11 +104,11 @@ namespace SalesTool
             foreach (var a in k.Adds)
                 try
                 {
-                    string need = a.Length > 2 ? a[2] : null;   // 기능성이어야 붙는 것(빌베리)은 상세 글자 전체에서 찾음
+                    string need = a.Length > 2 && health ? a[2] : null;   // 일반 식품은 기능성 확인 없이 (부원료만 빼고)   // 기능성이어야 붙는 것(빌베리)은 상세 글자 전체에서 찾음
                     if (Regex.IsMatch(need != null ? (all ?? text) : text, a[0], RegexOptions.IgnoreCase) && Allowed(all ?? text, need, SubIngredient(a[1])) && !words.Contains(a[1])) words.Add(a[1]);
                 }
                 catch { }   // 부원료로 든 것은 이름에 안 붙임
-            if (words.Count == 0 && all != null && all != text) return CoreFor(k, all, all);   // 상품명에 성분 이름이 없으면 기능성 원료 글자에서 (블루베리 아이 → 아스타잔틴)
+            if (words.Count == 0 && all != null && all != text) return CoreFor(k, all, all, health);   // 상품명에 성분 이름이 없으면 기능성 원료 글자에서 (블루베리 아이 → 아스타잔틴)
             return words.Count > 0 ? string.Join(" ", words) : k.Core;
         }
 
@@ -195,13 +195,39 @@ namespace SalesTool
         }
 
         // 상품 종류. 규칙에 없으면 시작 단어에서 뽑아 배워 둠
-        public static FrameKind KindFor(string name, string seed, string all = "")
+        //  건강기능식품: 기능성 원료만 띠에. 일반 식품: 주원료나 상품 소구점 (누룽지, 결명자차, 크릴오일)
+        public static FrameKind KindFor(string name, string seed, string all = "", bool health = true)
         {
             string text = (name ?? "") + " " + (seed ?? "");
             foreach (var k in Book.Kinds)
-                try { if (k.Match != "" && Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase) && Allowed(all, k.Need, k.NotIf)) return k; } catch { }
+                try
+                {
+                    if (k.Match == "" || !Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase) || !(health ? Allowed(all, k.Need, k.NotIf) : Allowed(all, null, k.NotIf))) continue;
+                    if (!health && k.Core != "유산균")   // 일반 식품은 상품 이름 꼴 그대로 (석류 → 석류즙)
+                    {
+                        string sd = Regex.Replace((seed ?? "").Trim(), @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|병)$", "").Trim();
+                        if (sd.Contains(k.Core) && sd.Length > k.Core.Length && sd.Length <= 12)
+                            return new FrameKind { Match = k.Match, Core = sd, Num = k.Num, Head = k.Head, Sub = k.Sub, Alts = k.Alts };
+                    }
+                    return k;
+                }
+                catch { }
             string core = Regex.Replace((seed ?? "").Trim(), @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|액|병)$", "").Trim();
             if (core == "") core = Regex.Split((name ?? "").Trim(), @"\s+").FirstOrDefault() ?? "";
+            if (!health)   // 일반 식품: 시작 단어(상품 소구점) 그대로. "차"·"즙" 처럼 너무 넓은 말이면 원재료명 첫 원료를 붙임 (결명자 + 차)
+            {
+                if (Regex.IsMatch(core, @"^(차|티|즙|음료|분말|환|과자|간식|스낵|식품|세트|선물세트)$"))
+                {
+                    var r = Regex.Match(all ?? "", @"원재료\s*명?\s*(?:및\s*(?:함량|원산지))?\s*[:：]?\s*([가-힣]{2,10}?)(?:\s*\(|\s*\d|\s*,|\s*추출|\s*분말|\s*$)", RegexOptions.Multiline);
+                    if (r.Success) core = r.Groups[1].Value + core;
+                    else core = Regex.Split((name ?? "").Trim(), @"\s+").Where(w => w.Contains(core) && w.Length > core.Length).FirstOrDefault() ?? core;
+                    return new FrameKind { Core = core };
+                }
+                if (core == "" || core.Length > 12) return new FrameKind { Core = core };
+                var gk = new FrameKind { Match = Regex.Escape(core), Core = core, Learned = true };
+                lock (gate) { Book.Kinds.Add(gk); try { Store.Save(FilePath, Book); } catch { } }
+                return gk;
+            }
             // 띠에는 기능성 원료만: 기능성 원료가 적혀 있으면 이름 낱말 중 기능성인 것만 남김 (빌베리 블루베리인데 블루베리가 기능성 아니면 블루베리 안 씀)
             var fn = Functional(all);
             string original = core;

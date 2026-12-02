@@ -118,10 +118,10 @@ namespace SalesTool
             // 상품 종류 이름: "유산균 캡슐" 대신 손님이 찾는 말 (위 유산균, 갱년기 유산균, 100억 유산균, 여성 멀티비타민, 비타민D 4000IU)
             //  규칙은 frame_rules.json (처음 보는 종류는 배워서 더함)
             string seed = (job.Seed ?? "").Trim();
-            var kind = FrameRules.KindFor(name, seed, all);
-            string core = FrameRules.CoreFor(kind, name + " " + rep, all);
+            var kind = FrameRules.KindFor(name, seed, all, job.Health);
+            string core = FrameRules.CoreFor(kind, name + " " + rep, all, job.Health);
             bool pro = core == "유산균";
-            string use = FrameRules.Use(name, all, job.Health);
+            string use = job.Health ? FrameRules.Use(name, all, true) : null;   // 일반 식품은 위·다이어트 같은 기능 말을 안 씀 (주원료만)
             string billion = pro ? Billion(name, rep, ocr) : null;
             string kindNum = null;
             if (pro)
@@ -133,7 +133,7 @@ namespace SalesTool
             string numHead = null, numSub = null;
             if (!pro)   // 먼저 찾을 숫자(빌베리 150mg)부터, 없으면 기본 숫자(루테인 20mg)
             {
-                var tries = (kind.Alts ?? new List<string[]>()).Where(a => FrameRules.Allowed(all, a.Length > 2 ? a[2] : null, a.Length > 3 ? a[3] : null))
+                var tries = (kind.Alts ?? new List<string[]>()).Where(a => FrameRules.Allowed(all, a.Length > 2 && job.Health ? a[2] : null, a.Length > 3 ? a[3] : null))
                     .Select(a => new[] { a[0], "", a[1] }).ToList();   // 빌베리는 기능성 원료일 때만 (부원료면 안 씀)
                 if (kind.Num != "") tries.Add(new[] { kind.Num, kind.Head, kind.Sub });
                 foreach (var tr in tries)
