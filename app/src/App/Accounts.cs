@@ -145,7 +145,7 @@ namespace SalesTool
                     if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + ": 쿠팡 틀 상품이 없습니다 ([설정] 탭)"); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);
                     p.CoupangName = cname;
-                    foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], ImageFile = Pipeline.ImagePath(job, "rep", n) });
+                    foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], ImageFile = FrameImages.ForCoupang(job, plan, n, log) });
                     any = true;
                     try
                     {

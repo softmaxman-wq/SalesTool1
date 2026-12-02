@@ -32,19 +32,28 @@ namespace SalesTool
         // 그 계정의 n개짜리 네이버 대표이미지 파일. 틀이 "기본"이거나 만들기에 실패하면 원래 사진(naver_n)
         public static string For(Job job, AccountPlan plan, int n, Action<string> log = null)
         {
-            string plain = Pipeline.NaverImagePath(job, n);
+            return Build(job, plan, n, Pipeline.NaverImagePath(job, n), new[] { Pipeline.ImagePath(job, "naver", 1), Pipeline.ImagePath(job, "rep", 1) }, "frame", "네이버", log);
+        }
+
+        // 쿠팡 대표이미지(1~6개). 상표를 가린 rep_1 사진으로 같은 계정 틀을 씌움. "기본"이거나 실패하면 원래 rep_n
+        public static string ForCoupang(Job job, AccountPlan plan, int n, Action<string> log = null)
+        {
+            return Build(job, plan, n, Pipeline.ImagePath(job, "rep", n), new[] { Pipeline.ImagePath(job, "rep", 1) }, "cframe", "쿠팡", log);
+        }
+
+        static string Build(Job job, AccountPlan plan, int n, string plain, string[] sources, string prefix, string where, Action<string> log)
+        {
             string style = StyleFor(plan);
             if (style == Frames.Plain || !Frames.Names.Contains(style)) return plain;
             try
             {
-                string src = Pipeline.ImagePath(job, "naver", 1);
-                if (!File.Exists(src)) src = Pipeline.ImagePath(job, "rep", 1);
-                if (!File.Exists(src)) return plain;
-                string path = Path.Combine(Store.JobDir(job.Code), "frame" + plan.Id + "_" + n + ".jpg");
+                string src = sources.FirstOrDefault(File.Exists);
+                if (src == null) return plain;
+                string path = Path.Combine(Store.JobDir(job.Code), prefix + plan.Id + "_" + n + ".jpg");
                 Make(job, style, src, n, path);
                 return path;
             }
-            catch (Exception ex) { if (log != null) log("#" + plan.Id + " 대표이미지 틀 만들기 실패, 원래 사진으로 등록: " + ex.Message); return plain; }
+            catch (Exception ex) { if (log != null) log("#" + plan.Id + " " + where + " 대표이미지 틀 만들기 실패, 원래 사진으로 등록: " + ex.Message); return plain; }
         }
 
         public static void Make(Job job, string style, string srcFile, int n, string outFile)
