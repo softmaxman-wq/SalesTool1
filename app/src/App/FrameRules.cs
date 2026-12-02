@@ -33,7 +33,7 @@ namespace SalesTool
 
     public static class FrameRules
     {
-        const int Ver = 3;
+        const int Ver = 4;
         public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
         static FrameRuleBook book;
         static readonly object gate = new object();
@@ -46,13 +46,14 @@ namespace SalesTool
         {
             k.Adds.Add(new[] { "지아잔틴|제아잔틴", "지아잔틴" });
             k.Adds.Add(new[] { "아스타잔틴", "아스타잔틴" });
+            k.Adds.Add(new[] { "빌베리", "빌베리", BilberryFn });   // 기능성 원료인 빌베리추출물은 띠 이름에도 (루테인 지아잔틴 빌베리)
             k.Alts.Add(new[] { @"빌베리[^\n\d]{0,20}(\d[\d,.]*)\s*(mg|㎎|g)\b", "빌베리 {n}{u}", BilberryFn, SubIngredient("빌베리") });
             return k;
         }
 
         // 빌베리는 기능성 원료(눈의 피로도 개선)로 들었을 때만 띠에 씀. 부원료로 조금 넣은 것은 안 씀
         const string BilberryFn = @"기능성\s*(원료|성분|내용)?[^\n]{0,60}빌베리|빌베리[^\n]{0,40}(기능성|눈의\s*피로)";
-        static string SubIngredient(string w) { return @"부\s*원료[^\n]{0,80}" + w + "|" + w + @"[^\n]{0,15}\(?\s*부\s*원료"; }
+        static string SubIngredient(string w) { return @"부\s*원료[^\n]{0,80}" + w + "|" + w + @"[^\n]{0,6}\(\s*부\s*원료"; }   // "부원료: 빌베리", "빌베리분말(부원료)"
         static FrameKind Bilberry(FrameKind k) { k.Need = BilberryFn; k.NotIf = SubIngredient("빌베리"); return k; }
 
         // 기능성 확인: need 가 있으면 꼭 맞아야 하고, notIf 가 맞으면 안 됨
@@ -67,13 +68,47 @@ namespace SalesTool
             return true;
         }
 
+        // 포장·상세 글자의 "기능성 원료: A, B" 에서 원료 이름 (추출물·분말 떼고, 마리골드 → 루테인, 헤마토코쿠스 → 아스타잔틴)
+        public static List<string> Functional(string all)
+        {
+            var list = new List<string>();
+            Action<string> add = t =>
+            {
+                string paren = Regex.Match(t, @"\(([^)]*)\)").Groups[1].Value;
+                t = Regex.Replace(t, @"\(.*?\)|\[.*?\]", "");
+                t = Regex.Replace(t, @"(복합)?(추출물|추출분말|분말|농축액|추출액|오일)$", "").Trim();
+                if (Regex.IsMatch(t, "마리골드|메리골드")) t = "루테인";
+                else if (t.Contains("헤마토코쿠스")) t = "아스타잔틴";
+                else if (paren != "" && Regex.IsMatch(paren, "루테인|아스타잔틴|지아잔틴") && t.Length > 6) t = paren.Trim();
+                t = Regex.Replace(t, @"\s+", "");
+                if (t.Length >= 2 && t.Length <= 12 && !Regex.IsMatch(t, @"\d|내용|함량|원료|도움|개선|건강") && !list.Contains(t)) list.Add(t);
+            };
+            try
+            {
+                foreach (Match m in Regex.Matches(all ?? "", @"기능성\s*(?:원료|성분)\s*(?:명)?\s*[\]:：)]?\s*([^\n]{2,90})"))
+                    foreach (var t in Regex.Split(Regex.Split(m.Groups[1].Value, @"기능성|부\s*원료|섭취|\s{3,}")[0], @"[,·/、+]|\s및\s"))
+                        add(t.Trim());
+                foreach (Match m in Regex.Matches(all ?? "", @"([가-힣A-Za-z]{2,12}?)(?:복합)?추출물[^\n]{0,30}(?:기능성|눈의\s*피로)"))
+                    add(m.Groups[1].Value + "추출물");
+            }
+            catch { }
+            return list;
+        }
+
         // 종류 이름 만들기: 기본 이름 + 같이 든 성분 (루테인이 없으면 같이 든 성분만: 아스타잔틴)
         public static string CoreFor(FrameKind k, string text, string all = null)
         {
             if (k.Adds == null || k.Adds.Count == 0) return k.Core;
             var words = new List<string>();
             if (text.IndexOf(k.Core, StringComparison.OrdinalIgnoreCase) >= 0) words.Add(k.Core);
-            foreach (var a in k.Adds) try { if (Regex.IsMatch(text, a[0], RegexOptions.IgnoreCase) && Allowed(all ?? text, null, SubIngredient(a[1])) && !words.Contains(a[1])) words.Add(a[1]); } catch { }   // 부원료로 든 것은 이름에 안 붙임
+            foreach (var a in k.Adds)
+                try
+                {
+                    string need = a.Length > 2 ? a[2] : null;   // 기능성이어야 붙는 것(빌베리)은 상세 글자 전체에서 찾음
+                    if (Regex.IsMatch(need != null ? (all ?? text) : text, a[0], RegexOptions.IgnoreCase) && Allowed(all ?? text, need, SubIngredient(a[1])) && !words.Contains(a[1])) words.Add(a[1]);
+                }
+                catch { }   // 부원료로 든 것은 이름에 안 붙임
+            if (words.Count == 0 && all != null && all != text) return CoreFor(k, all, all);   // 상품명에 성분 이름이 없으면 기능성 원료 글자에서 (블루베리 아이 → 아스타잔틴)
             return words.Count > 0 ? string.Join(" ", words) : k.Core;
         }
 
@@ -154,6 +189,20 @@ namespace SalesTool
                 try { if (k.Match != "" && Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase) && Allowed(all, k.Need, k.NotIf)) return k; } catch { }
             string core = Regex.Replace((seed ?? "").Trim(), @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|액|병)$", "").Trim();
             if (core == "") core = Regex.Split((name ?? "").Trim(), @"\s+").FirstOrDefault() ?? "";
+            // 띠에는 기능성 원료만: 기능성 원료가 적혀 있으면 이름 낱말 중 기능성인 것만 남김 (빌베리 블루베리인데 블루베리가 기능성 아니면 블루베리 안 씀)
+            var fn = Functional(all);
+            string original = core;
+            var keep = Regex.Split(core, @"\s+").Where(w => w != "" && (fn.Count > 0 ? fn.Any(f => f.Contains(w) || w.Contains(f)) : Allowed(all, null, SubIngredient(Regex.Escape(w))))).ToList();
+            core = string.Join(" ", keep);
+            if (core == "" && fn.Count > 0)   // 이름 낱말이 기능성이 아니면 기능성 원료 이름으로 (마리골드 → 루테인 종류)
+            {
+                string ft = string.Join(" ", fn);
+                foreach (var k in Book.Kinds)
+                    try { if (k.Match != "" && !k.Learned && Regex.IsMatch(ft, k.Match, RegexOptions.IgnoreCase) && Allowed(all, k.Need, k.NotIf)) return k; } catch { }
+                return new FrameKind { Core = fn[0] };
+            }
+            if (core == "") return new FrameKind { Core = "건강기능식품" };
+            if (core != original) return new FrameKind { Core = core };   // 일부만 남은 것은 배우지 않음
             // 조건이 안 맞아 빠진 종류(부원료 빌베리)는 이름에서 지우고, 배우지도 않음
             var blocked = Book.Kinds.Where(k => (!string.IsNullOrEmpty(k.Need) || !string.IsNullOrEmpty(k.NotIf)) && k.Core != "" && core.Contains(k.Core)).ToList();
             if (blocked.Count > 0)
