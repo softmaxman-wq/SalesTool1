@@ -169,7 +169,7 @@ namespace RepImages
                     case "가운데 띠": CenterBand(g, cut, info, acc, count); break;
                     case "이름표+수량": TagAndQty(g, cut, info, acc, qty); break;
                     case "위쪽 머리띠": TopHeader(g, cut, info, acc, count); break;
-                    case "테두리 액자": FrameBorder(g, cut, info, count); break;
+                    case "테두리 액자": FrameBorder(g, cut, info, count, acc); break;
                     case "대각선 리본": Ribbon(g, cut, info, acc, count, qty); break;
                     case "좌우 나눔": Split(g, cut, info, count, acc); break;
                     default:   // 기본(사진만): 상품 사진 + 오른쪽 아래 수량
@@ -249,14 +249,15 @@ namespace RepImages
         }
 
         // 내 #3: 둥근 테두리 액자 + 아래 이름표 + 오른쪽 위 동그라미 스티커
-        static void FrameBorder(Graphics g, Bitmap cut, FrameInfo f, int count)
+        static void FrameBorder(Graphics g, Bitmap cut, FrameInfo f, int count, Color acc)
         {
+            var Navy = acc;   // 테두리·글자·아래 이름표는 상품 포장색
             using (var p = Rounded(new RectangleF(18, 18, 964, 964), 60)) using (var pen = new Pen(Navy, 26)) g.DrawPath(pen, p);
             Product(g, cut, new RectangleF(90, 215, 820, 610), 0, true);
             var two = TwoLines(f.Head);
             Text(g, two[0], round, new RectangleF(60, 55, 330, 85), Navy, null, 0, StringAlignment.Near);
             if (two.Length > 1) Text(g, two[1], round, new RectangleF(60, 140, 330, 60), Navy, null, 0, StringAlignment.Near);
-            QtyBadge(g, new PointF(835, 160), 125, count, Navy);   // 스티커: 수량 (1개 … 6개)
+            QtyBadge(g, new PointF(835, 160), 125, count, acc);   // 스티커: 수량 (1개 … 6개)
             bool originShown = false;
             var words = f.Chips.Where(x => !(originShown && x.StartsWith(f.Origin))).Take(2).ToList();
             string tab = words.Count > 0 ? string.Join(" · ", words) : f.Big;
@@ -268,7 +269,7 @@ namespace RepImages
         // 장 대표 #2: 오른쪽 위 대각선 리본 + 살짝 기울인 상품 + 아래 형광펜 문구
         static void Ribbon(Graphics g, Bitmap cut, FrameInfo f, Color acc, int count, string qty)
         {
-            using (var b = new SolidBrush(Reddish(acc) ? Shade(Gold, 0.95f) : QtyRed)) g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 440) });   // 수량 리본은 눈에 띄게 빨강
+            using (var b = new SolidBrush(QtyLook == 1 ? acc : Reddish(acc) ? Shade(Gold, 0.95f) : QtyRed)) g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 440) });   // 수량 리본은 눈에 띄게 빨강
             using (var b = new SolidBrush(Gold))
             {
                 g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(582, 0), new PointF(1000, 418), new PointF(1000, 440) });
@@ -277,7 +278,7 @@ namespace RepImages
             string rib = qty;
             var st = g.Save();
             g.TranslateTransform(835, 175); g.RotateTransform(45);   // 리본 가운데 줄 (y = x - 660)
-            Text(g, rib, square, new RectangleF(-150, -56, 300, 112), Reddish(acc) ? Color.FromArgb(120, 10, 20) : Color.White, Reddish(acc) ? Color.White : Color.FromArgb(120, 0, 10), 5);
+            Text(g, rib, square, new RectangleF(-150, -56, 300, 112), QtyLook != 1 && Reddish(acc) ? Color.FromArgb(120, 10, 20) : Color.White, QtyLook != 1 && Reddish(acc) ? Color.White : Color.FromArgb(120, 0, 10), 5);
             g.Restore(st);
             Text(g, f.Head, square, new RectangleF(40, 36, 480, 60), acc, null, 0, StringAlignment.Near);
             Product(g, cut, new RectangleF(70, 150, 780, 660), 6, true);
@@ -360,14 +361,17 @@ namespace RepImages
         // 수량 스티커: 눈에 띄게 크게 (빨강 + 흰 테두리 + 그림자, 숫자는 크게 "개"는 작게). 상품이 빨간 계열이면 노랑
         static readonly Color QtyRed = Color.FromArgb(232, 30, 44);
         static bool Reddish(Color c) { float h = c.GetHue(); return c.GetSaturation() > 0.35f && (h < 22 || h > 330); }
+        public static int QtyLook = 0;   // 0 빨강(빨간 상품은 노랑), 1 상품색 + 금색 테
         static void QtyBadge(Graphics g, PointF c, float r, int count, Color acc)
         {
             bool red = !Reddish(acc);
             Color fill = red ? QtyRed : Gold, txt = red ? Color.White : Color.FromArgb(120, 10, 20), edge = red ? Color.FromArgb(120, 0, 10) : Color.White;
+            if (QtyLook == 1) { fill = Shade(acc, 0.9f); txt = Color.White; edge = Shade(acc, 0.4f); }
             using (var b = new SolidBrush(Color.FromArgb(80, 0, 0, 0))) g.FillEllipse(b, c.X - r + 6, c.Y - r + 12, 2 * r + 4, 2 * r + 4);
             using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, c.X - r - 10, c.Y - r - 10, 2 * r + 20, 2 * r + 20);
             using (var b = new LinearGradientBrush(new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r), Tint(fill, 0.18f), Shade(fill, 0.82f), 90f)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
-            using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 3)) g.DrawEllipse(pen, c.X - r + 9, c.Y - r + 9, 2 * r - 18, 2 * r - 18);
+            if (QtyLook == 1) using (var pen = new Pen(Gold, 9)) g.DrawEllipse(pen, c.X - r + 4, c.Y - r + 4, 2 * r - 8, 2 * r - 8);
+            else using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 3)) g.DrawEllipse(pen, c.X - r + 9, c.Y - r + 9, 2 * r - 18, 2 * r - 18);
             string n = count.ToString();
             var nb = new RectangleF(c.X - r * 0.78f, c.Y - r * 0.62f, r * 1.0f, r * 1.24f);   // 숫자
             var ub = new RectangleF(c.X + r * 0.18f, c.Y - r * 0.08f, r * 0.62f, r * 0.62f);  // 개
