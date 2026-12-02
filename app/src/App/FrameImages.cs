@@ -41,6 +41,9 @@ namespace SalesTool
             return Build(job, plan, n, Pipeline.ImagePath(job, "rep", n), new[] { Pipeline.ImagePath(job, "rep", 1) }, "cframe", "쿠팡", log);
         }
 
+        static readonly object gate = new object();   // 글꼴·GDI+를 여러 곳(화면·휴대폰·등록)에서 동시에 쓰지 않게
+
+        // 틀 이름을 파일 이름에 넣어 두고, 원본 사진이 바뀌지 않았으면 만들어 둔 것을 다시 씀 (화면·휴대폰 미리보기와 등록이 같은 파일)
         static string Build(Job job, AccountPlan plan, int n, string plain, string[] sources, string prefix, string where, Action<string> log)
         {
             string style = StyleFor(plan);
@@ -49,12 +52,18 @@ namespace SalesTool
             {
                 string src = sources.FirstOrDefault(File.Exists);
                 if (src == null) return plain;
-                string path = Path.Combine(Store.JobDir(job.Code), prefix + plan.Id + "_" + n + ".jpg");
-                Make(job, style, src, n, path);
+                string path = Path.Combine(Store.JobDir(job.Code), prefix + plan.Id + "_" + Array.IndexOf(Frames.Names, style) + "_" + n + ".jpg");
+                lock (gate)
+                {
+                    if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < File.GetLastWriteTimeUtc(src)) Make(job, style, src, n, path);
+                }
                 return path;
             }
             catch (Exception ex) { if (log != null) log("#" + plan.Id + " " + where + " 대표이미지 틀 만들기 실패, 원래 사진으로 등록: " + ex.Message); return plain; }
         }
+
+        public static List<int> NaverCounts(AccountPlan plan) { return plan.Counts(plan.NaverCounts).Where(n => n <= 2).OrderBy(n => n).ToList(); }
+        public static List<int> CoupangCounts(Job job, AccountPlan plan) { return job.CoupangBanned ? new List<int>() : plan.Counts(plan.CoupangCounts).OrderBy(n => n).ToList(); }
 
         public static void Make(Job job, string style, string srcFile, int n, string outFile)
         {

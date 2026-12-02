@@ -245,8 +245,14 @@ async function job(code) {
   // 대표이미지: 쿠팡용 1~6통(상표 가림·글자판) + 네이버 스토어용 1개·2개(상표 그대로). 누르면 크게, 옆으로 밀면 같은 묶음의 다음 이미지
   const grid = (g, kind, cnt, cap) => '<div class="xs" data-g="' + g + '">' + Array.from({ length: cnt }, (_, i) =>
     '<figure><img src="' + imgUrl(j, kind, i + 1) + '" onclick="zoom(&quot;' + g + '&quot;,' + i + ')" loading="lazy"><figcaption>' + cap(i + 1) + '</figcaption></figure>').join('') + '</div>';
-  h += '<div class="card"><div class="name">쿠팡 대표이미지 (상표 가림)</div>' + (j.repCount ? grid('rep', 'rep', j.repCount, n => n + '통') : '<p class="sub">아직 없습니다.</p>') + '</div>';
-  h += '<div class="card"><div class="name">네이버 스토어 대표이미지 (상표 그대로)</div>' + (j.naverCount ? grid('naver', 'naver', j.naverCount, n => n === 1 ? '1개' : '2개 (1+1)') : '<p class="sub">아직 없습니다. 등록할 때 만들어집니다.</p>') + '</div>';
+  // 계정별로 실제 올라갈 대표이미지 (대표이미지 틀 적용)
+  for (const fr of (j.frames || [])) {
+    const ns = fr.naver.map(n => ({ k: 'f' + fr.id, n, c: '네이버 ' + (n === 1 ? '1개' : '1+1') })).concat(fr.coupang.map(n => ({ k: 'c' + fr.id, n, c: '쿠팡 ' + n + '개' })));
+    h += '<div class="card"><div class="name">#' + esc(fr.id) + ' 계정 대표이미지 (' + esc(fr.style) + ')</div><div class="xs" data-g="fr' + esc(fr.id) + '">' + ns.map((x, i) =>
+      '<figure><img src="' + imgUrl(j, x.k, x.n) + '" onclick="zoom(&quot;fr' + esc(fr.id) + '&quot;,' + i + ')" loading="lazy"><figcaption>' + x.c + '</figcaption></figure>').join('') + '</div></div>';
+  }
+  h += '<div class="card"><div class="name">원본: 쿠팡 대표이미지 (상표 가림)</div>' + (j.repCount ? grid('rep', 'rep', j.repCount, n => n + '통') : '<p class="sub">아직 없습니다.</p>') + '</div>';
+  h += '<div class="card"><div class="name">원본: 네이버 스토어 대표이미지 (상표 그대로)</div>' + (j.naverCount ? grid('naver', 'naver', j.naverCount, n => n === 1 ? '1개' : '2개 (1+1)') : '<p class="sub">아직 없습니다. 등록할 때 만들어집니다.</p>') + '</div>';
   // 추가이미지 (등록할 때 올라가는 순서대로). 누르면 크게
   h += '<div class="card"><div class="name">추가이미지 ' + (j.extras || 0) + '장</div>' + (j.extras ? '<div class="xs" data-g="extra">' +
     Array.from({ length: j.extras }, (_, i) => '<figure><img src="' + imgUrl(j, 'extra', i + 1) + '" onclick="zoom(&quot;extra&quot;,' + i + ')" loading="lazy"><figcaption>' + (i + 1) + '</figcaption></figure>').join('') + '</div>' : '<p class="sub">아직 없습니다.</p>') + '</div>';

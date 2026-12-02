@@ -939,6 +939,17 @@ namespace SalesTool
             flow.Controls.Add(Row(Enumerable.Range(1, 4).Select(n => (Control)Thumb(Pipeline.ImagePath(job, "extra", n))).ToArray()));
             flow.Controls.Add(Note("네이버 스토어 1개·2개 대표이미지 (상표 그대로, 글자판 없음)"));
             flow.Controls.Add(Row(Enumerable.Range(1, 2).Select(n => (Control)Thumb(Pipeline.NaverImagePath(job, n))).ToArray()));
+            // 계정별로 실제 올라갈 대표이미지 (대표이미지 틀 적용). 처음 볼 때 만들고, 등록할 때 그대로 씀
+            if (File.Exists(Pipeline.ImagePath(job, "rep", 1)))
+                foreach (var plan in set.Accounts.Where(a => a.Use))
+                {
+                    var p = plan;
+                    var cells = new List<Control>();
+                    cells.AddRange(FrameImages.NaverCounts(p).Select(n => (Control)Thumb(() => FrameImages.For(job, p, n), "네이버 " + (n == 1 ? "1개" : "1+1"))));
+                    cells.AddRange(FrameImages.CoupangCounts(job, p).Select(n => (Control)Thumb(() => FrameImages.ForCoupang(job, p, n), "쿠팡 " + n + "개")));
+                    flow.Controls.Add(Note("#" + p.Id + " 계정에 올라갈 대표이미지 (" + FrameImages.StyleFor(p) + ")"));
+                    flow.Controls.Add(Row(cells.ToArray()));
+                }
 
             // 카테고리·고시
             flow.Controls.Add(Section("카테고리 · 정보"));
@@ -1519,6 +1530,7 @@ namespace SalesTool
                         hasImage = File.Exists(Pipeline.ImagePath(j, "rep", 1)), extras = Pipeline.ExtraFiles(j).Count,
                         repCount = Enumerable.Range(1, 6).Count(n => File.Exists(Pipeline.ImagePath(j, "rep", n))),
                         naverCount = Enumerable.Range(1, 2).Count(n => File.Exists(Pipeline.ImagePath(j, "naver", n))),
+                        frames = File.Exists(Pipeline.ImagePath(j, "rep", 1)) ? set.Accounts.Where(a => a.Use).Select(a => new { id = a.Id, style = FrameImages.StyleFor(a), naver = FrameImages.NaverCounts(a), coupang = FrameImages.CoupangCounts(j, a) }).ToList<object>() : new List<object>(),
                         imgVer = new[] { "rep", "naver", "extra" }.Select(k => Pipeline.ImagePath(j, k, 1)).Where(File.Exists).Select(f => File.GetLastWriteTime(f).Ticks).DefaultIfEmpty(0).Max(), registerNote = accs + " (" + "네이버 전시중" + " · " + (set.CoupangApprove ? "쿠팡 승인요청" : "쿠팡 임시저장") + "으로)" });
                 }
                 case "/api/image":
@@ -1527,6 +1539,13 @@ namespace SalesTool
                     // kind=extra → 추가이미지 (등록에 쓰는 extra_1~4), 없으면 대표이미지
                     string kind = arg("kind") == "extra" ? "extra" : arg("kind") == "naver" ? "naver" : "rep";   // naver → 네이버 스토어용(상표 그대로)
                     string f = j == null ? null : Pipeline.ImagePath(j, kind, Math.Max(1, n));
+                    // kind=f1 / c1 → #1 계정 네이버 / 쿠팡 대표이미지 (대표이미지 틀 적용, 없으면 만듦)
+                    var fk = Regex.Match(arg("kind") ?? "", @"^([fc])([123])$");
+                    if (j != null && fk.Success)
+                    {
+                        var plan = set.Accounts.FirstOrDefault(a => a.Id == fk.Groups[2].Value);
+                        if (plan != null) f = fk.Groups[1].Value == "f" ? FrameImages.For(j, plan, Math.Max(1, n)) : FrameImages.ForCoupang(j, plan, Math.Max(1, n));
+                    }
                     if (f == null || !File.Exists(f)) return MobileResponse.Error(404, "이미지 없음");
                     return new MobileResponse { ContentType = f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg", Body = File.ReadAllBytes(f) };
                 }
@@ -2164,6 +2183,30 @@ namespace SalesTool
             string k = size + "|" + st; Font f;
             if (!fontCache.TryGetValue(k, out f)) { f = new Font(Font.FontFamily, size, st); fontCache[k] = f; }
             return f;
+        }
+
+        // 파일을 만든 다음(시간이 걸림) 보여 주는 칸. 위에 작은 설명 글자
+        static Control Thumb(Func<string> make, string caption)
+        {
+            var pb = new PictureBox { Width = 140, Height = 140, SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(3), Cursor = Cursors.Hand, BackColor = Color.WhiteSmoke };
+            var tip = new ToolTip(); tip.SetToolTip(pb, caption);
+            string file = null;
+            pb.Click += (s, e) => { if (file != null && File.Exists(file)) Process.Start(file); };
+            pb.Paint += (s, e) => { using (var f = new Font("맑은 고딕", 8f, FontStyle.Bold)) { var sz = e.Graphics.MeasureString(caption, f); e.Graphics.FillRectangle(Brushes.White, 0, 0, sz.Width + 4, sz.Height); e.Graphics.DrawString(caption, f, Brushes.Black, 2, 0); } };
+            var load = Task.Run(() =>
+            {
+                file = make();
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var im = Image.FromStream(fs, false, false)) return new Bitmap(im, 140, 140);
+            });
+            Action hook = () => load.ContinueWith(t =>
+            {
+                if (t.Status != TaskStatus.RanToCompletion) return;
+                var bmp = t.Result;
+                try { pb.BeginInvoke(new Action(() => { if (pb.IsDisposed) bmp.Dispose(); else pb.Image = bmp; })); } catch { bmp.Dispose(); }
+            });
+            if (pb.IsHandleCreated) hook(); else pb.HandleCreated += (s2, e2) => hook();
+            return pb;
         }
 
         static PictureBox Thumb(string file)
