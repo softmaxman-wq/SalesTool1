@@ -17,7 +17,9 @@ namespace SalesTool
         public string Head = "";      // 숫자가 있을 때 띠 문구 ({n} = 숫자). 비우면 띠는 종류 이름, 숫자는 아래 작은 글자
         public string Sub = "";       // 숫자를 아래 작은 글자로 쓸 때 ({n})
         public List<string[]> Adds = new List<string[]>();   // [상품명·포장 글자에 이 말이 있으면, 종류 이름 뒤에 붙일 말] (루테인 지아잔틴)
-        public List<string[]> Alts = new List<string[]>();   // [먼저 찾을 숫자, 아래 작은 글자] (빌베리 150mg). {n} 숫자, {u} 단위
+        public List<string[]> Alts = new List<string[]>();   // [먼저 찾을 숫자, 아래 작은 글자, 꼭 있어야 할 말(기능성), 있으면 안 쓰는 말(부원료)] (빌베리 150mg). {n} 숫자, {u} 단위
+        public string Need = "";      // 이 종류로 보려면 상세·포장 글자에 꼭 있어야 할 말 (빌베리: 기능성 원료일 때만)
+        public string NotIf = "";     // 이 말이 있으면 이 종류로 안 봄 (빌베리가 부원료)
         public bool Learned;          // 프로그램이 처음 보는 상품에서 배운 것
     }
 
@@ -31,7 +33,7 @@ namespace SalesTool
 
     public static class FrameRules
     {
-        const int Ver = 2;
+        const int Ver = 3;
         public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
         static FrameRuleBook book;
         static readonly object gate = new object();
@@ -44,17 +46,34 @@ namespace SalesTool
         {
             k.Adds.Add(new[] { "지아잔틴|제아잔틴", "지아잔틴" });
             k.Adds.Add(new[] { "아스타잔틴", "아스타잔틴" });
-            k.Alts.Add(new[] { @"빌베리[^\n\d]{0,20}(\d[\d,.]*)\s*(mg|㎎|g)\b", "빌베리 {n}{u}" });
+            k.Alts.Add(new[] { @"빌베리[^\n\d]{0,20}(\d[\d,.]*)\s*(mg|㎎|g)\b", "빌베리 {n}{u}", BilberryFn, SubIngredient("빌베리") });
             return k;
         }
 
+        // 빌베리는 기능성 원료(눈의 피로도 개선)로 들었을 때만 띠에 씀. 부원료로 조금 넣은 것은 안 씀
+        const string BilberryFn = @"기능성\s*(원료|성분|내용)?[^\n]{0,60}빌베리|빌베리[^\n]{0,40}(기능성|눈의\s*피로)";
+        static string SubIngredient(string w) { return @"부\s*원료[^\n]{0,80}" + w + "|" + w + @"[^\n]{0,15}\(?\s*부\s*원료"; }
+        static FrameKind Bilberry(FrameKind k) { k.Need = BilberryFn; k.NotIf = SubIngredient("빌베리"); return k; }
+
+        // 기능성 확인: need 가 있으면 꼭 맞아야 하고, notIf 가 맞으면 안 됨
+        public static bool Allowed(string all, string need, string notIf)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(notIf) && Regex.IsMatch(all ?? "", notIf, RegexOptions.IgnoreCase)) return false;
+                if (!string.IsNullOrEmpty(need) && !Regex.IsMatch(all ?? "", need, RegexOptions.IgnoreCase)) return false;
+            }
+            catch { }
+            return true;
+        }
+
         // 종류 이름 만들기: 기본 이름 + 같이 든 성분 (루테인이 없으면 같이 든 성분만: 아스타잔틴)
-        public static string CoreFor(FrameKind k, string text)
+        public static string CoreFor(FrameKind k, string text, string all = null)
         {
             if (k.Adds == null || k.Adds.Count == 0) return k.Core;
             var words = new List<string>();
             if (text.IndexOf(k.Core, StringComparison.OrdinalIgnoreCase) >= 0) words.Add(k.Core);
-            foreach (var a in k.Adds) try { if (Regex.IsMatch(text, a[0], RegexOptions.IgnoreCase) && !words.Contains(a[1])) words.Add(a[1]); } catch { }
+            foreach (var a in k.Adds) try { if (Regex.IsMatch(text, a[0], RegexOptions.IgnoreCase) && Allowed(all ?? text, null, SubIngredient(a[1])) && !words.Contains(a[1])) words.Add(a[1]); } catch { }   // 부원료로 든 것은 이름에 안 붙임
             return words.Count > 0 ? string.Join(" ", words) : k.Core;
         }
 
@@ -79,7 +98,7 @@ namespace SalesTool
                 K("멀티비타민|종합비타민|멀티 비타민", "멀티비타민", @"(\d{2})\s*종", "{n}종 멀티비타민"),
                 K(@"비타민\s*B|활성비타민", "비타민B"),
                 Eye(K("루테인|지아잔틴|아스타잔틴", "루테인", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg")),
-                Eye(K("빌베리", "빌베리")),
+                Bilberry(Eye(K("빌베리", "빌베리"))),
                 K("밀크씨슬|밀크시슬|실리마린", "밀크씨슬", @"실리마린\D{0,8}(\d{2,3})\s*mg", "", "실리마린 {n}mg"),
                 K("저분자.{0,6}콜라겐", "저분자 콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤"),
                 K("콜라겐", "콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤 저분자"),
@@ -128,13 +147,21 @@ namespace SalesTool
         }
 
         // 상품 종류. 규칙에 없으면 시작 단어에서 뽑아 배워 둠
-        public static FrameKind KindFor(string name, string seed)
+        public static FrameKind KindFor(string name, string seed, string all = "")
         {
             string text = (name ?? "") + " " + (seed ?? "");
             foreach (var k in Book.Kinds)
-                try { if (k.Match != "" && Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase)) return k; } catch { }
+                try { if (k.Match != "" && Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase) && Allowed(all, k.Need, k.NotIf)) return k; } catch { }
             string core = Regex.Replace((seed ?? "").Trim(), @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|액|병)$", "").Trim();
             if (core == "") core = Regex.Split((name ?? "").Trim(), @"\s+").FirstOrDefault() ?? "";
+            // 조건이 안 맞아 빠진 종류(부원료 빌베리)는 이름에서 지우고, 배우지도 않음
+            var blocked = Book.Kinds.Where(k => (!string.IsNullOrEmpty(k.Need) || !string.IsNullOrEmpty(k.NotIf)) && k.Core != "" && core.Contains(k.Core)).ToList();
+            if (blocked.Count > 0)
+            {
+                foreach (var k in blocked) core = core.Replace(k.Core, " ");
+                core = Regex.Replace(core, @"\s+", " ").Trim();
+                return new FrameKind { Core = core == "" ? "건강기능식품" : core };
+            }
             if (core == "" || core.Length > 12) return new FrameKind { Core = core };
             var nk = new FrameKind { Match = Regex.Escape(core), Core = core, Learned = true };
             lock (gate) { Book.Kinds.Add(nk); try { Store.Save(FilePath, Book); } catch { } }
