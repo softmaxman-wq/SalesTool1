@@ -117,9 +117,17 @@ function view(nav) {
 function busyNote(m) { return '<div class="card sub"><span class="spin-i"></span> ' + esc(m) + '</div>'; }
 
 // 새로고침 버튼: 도는 점선 원 + "불러오는 중" → 끝나면 "새로고침 완료 · 시각" 잠깐 표시
+// 판매도구가 새 버전으로 바뀌었으면 화면(이 페이지)도 새로 받음. 새로고침 버튼과 앱으로 돌아올 때 확인
+const PAGE_VER = '__PAGE_VER__';
+async function newPage() {
+  try { const v = await api('ver'); if (v.ver && v.ver !== PAGE_VER) { toast('판매도구 v' + v.ver + ' 화면으로 바꾸는 중'); setTimeout(() => location.reload(), 300); return true; } } catch (e) { }
+  return false;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) newPage(); });
 async function refresh() {
   const b = $('#rf'), t = $('#rft');
   if (b.classList.contains('busy')) return;
+  if (await newPage()) return;
   b.classList.add('busy'); t.textContent = '불러오는 중';
   const started = Date.now();
   try { await load(); } finally {

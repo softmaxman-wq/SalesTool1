@@ -1434,7 +1434,7 @@ namespace SalesTool
         {
             if (mobileHtml != null) return mobileHtml;
             using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("mobile.html"))
-            using (var r = new StreamReader(s, System.Text.Encoding.UTF8)) return mobileHtml = r.ReadToEnd();
+            using (var r = new StreamReader(s, System.Text.Encoding.UTF8)) return mobileHtml = r.ReadToEnd().Replace("__PAGE_VER__", AutoUpdater.CurrentVersion);
         }
 
         Task<MobileResponse> OnMobile(string method, string path, Dictionary<string, string> q, string body)
@@ -1502,6 +1502,8 @@ namespace SalesTool
                     }));
                     return J(new { ok = true, todo = todo.Count });
                 }
+                case "/api/ver":
+                    return J(new { ver = AutoUpdater.CurrentVersion });
                 case "/api/status":
                 {
                     var rec = OrderSync.LoadRecord();
