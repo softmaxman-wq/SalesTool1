@@ -171,7 +171,7 @@ namespace RepImages
                     case "위쪽 머리띠": TopHeader(g, cut, info, acc, count); break;
                     case "테두리 액자": FrameBorder(g, cut, info, count); break;
                     case "대각선 리본": Ribbon(g, cut, info, acc, count, qty); break;
-                    case "좌우 나눔": Split(g, cut, info, count); break;
+                    case "좌우 나눔": Split(g, cut, info, count, acc); break;
                     default:   // 기본(사진만): 상품 사진 + 오른쪽 아래 수량
                         Product(g, cut, new RectangleF(50, 50, 820, 820), 0, true);
                         Circle(g, new PointF(870, 880), 88, acc, Color.White, qty, round, Color.White); break;
@@ -311,25 +311,37 @@ namespace RepImages
         }
 
         // 장 대표 #3: 왼쪽 검정 면에 숫자를 크게 + 오른쪽 상품
-        static void Split(Graphics g, Bitmap cut, FrameInfo f, int count)
+        public static int SplitLook = 3;   // 좌우 나눔 왼쪽 면 (사용자 선택: 3 상품색 그라데이션). 0 검정, 1 상품색 진하게, 2 상품색 파스텔, 3 상품색 그라데이션, 4 흰 면 + 상품색 줄
+        static Color Tint(Color c, float t) { return Color.FromArgb(Clamp(c.R + (255 - c.R) * t), Clamp(c.G + (255 - c.G) * t), Clamp(c.B + (255 - c.B) * t)); }
+        static void Split(Graphics g, Bitmap cut, FrameInfo f, int count, Color acc)
         {
-            Fill(g, new RectangleF(0, 0, 400, S), Color.FromArgb(22, 22, 26));
-            Fill(g, new RectangleF(400, 0, 12, S), Gold);
+            Color panel = Color.FromArgb(22, 22, 26), line = Gold, big = Color.White, big2 = Gold, small = Color.FromArgb(200, 200, 210), small2 = Color.White, circ = Gold, circTxt = Ink, ring = panel;
+            var dark = Shade(acc, 0.7f);
+            switch (SplitLook)
+            {
+                case 1: panel = dark; small = Tint(acc, 0.75f); ring = panel; break;
+                case 2: panel = Tint(acc, 0.86f); line = acc; big = Shade(acc, 0.55f); big2 = acc; small = Shade(acc, 0.6f); small2 = Shade(acc, 0.45f); circ = acc; circTxt = Color.White; ring = panel; break;
+                case 3: panel = acc; small = Tint(acc, 0.8f); ring = dark; break;
+                case 4: panel = Color.FromArgb(246, 246, 248); line = acc; big = Ink; big2 = acc; small = Color.FromArgb(110, 110, 120); small2 = Ink; circ = acc; circTxt = Color.White; ring = panel; break;
+            }
+            if (SplitLook == 3)
+                using (var b = new LinearGradientBrush(new RectangleF(0, 0, 400, S), Shade(acc, 1.1f), Shade(acc, 0.5f), 90f)) g.FillRectangle(b, 0, 0, 400, S);
+            else Fill(g, new RectangleF(0, 0, 400, S), panel);
+            Fill(g, new RectangleF(400, 0, SplitLook == 4 ? 8 : 12, S), line);
             Product(g, cut, new RectangleF(440, 140, 540, 720), 0, true);
             var pairs = f.Pairs.Take(2).ToList();
             if (pairs.Count == 0) { var two = TwoLines(f.Head); pairs.Add(new[] { two[0], two.Length > 1 ? two[1] : "" }); }
-            var gray = Color.FromArgb(200, 200, 210);
-            Text(g, pairs[0][0], square, new RectangleF(40, 80, 330, 140), Color.White, null, 0, StringAlignment.Near);
-            if (pairs[0][1] != "") Text(g, pairs[0][1], square, new RectangleF(44, 225, 320, 60), gray, null, 0, StringAlignment.Near);
+            Text(g, pairs[0][0], square, new RectangleF(40, 80, 330, 140), big, null, 0, StringAlignment.Near);
+            if (pairs[0][1] != "") Text(g, pairs[0][1], square, new RectangleF(44, 225, 320, 60), small, null, 0, StringAlignment.Near);
             if (pairs.Count > 1)
             {
-                using (var pen = new Pen(Gold, 4)) g.DrawLine(pen, 44, 320, 300, 320);
-                Text(g, pairs[1][0], square, new RectangleF(40, 350, 330, 150), Gold, null, 0, StringAlignment.Near);
-                if (pairs[1][1] != "") Text(g, pairs[1][1], square, new RectangleF(44, 505, 320, 70), Color.White, null, 0, StringAlignment.Near);
+                using (var pen = new Pen(line, 4)) g.DrawLine(pen, 44, 320, 300, 320);
+                Text(g, pairs[1][0], square, new RectangleF(40, 350, 330, 150), big2, null, 0, StringAlignment.Near);
+                if (pairs[1][1] != "") Text(g, pairs[1][1], square, new RectangleF(44, 505, 320, 70), small2, null, 0, StringAlignment.Near);
             }
-            Circle(g, new PointF(200, 700), 80, Gold, Color.FromArgb(22, 22, 26), Qty(count), square, Ink);
+            Circle(g, new PointF(200, 700), 80, circ, ring, Qty(count), square, circTxt);
             var chips = f.Chips.Take(2).ToList();
-            for (int i = 0; i < chips.Count; i++) Text(g, chips[i], square, new RectangleF(44, 840 + i * 55, 330, 46), gray, null, 0, StringAlignment.Near);
+            for (int i = 0; i < chips.Count; i++) Text(g, chips[i], square, new RectangleF(44, 840 + i * 55, 330, 46), small, null, 0, StringAlignment.Near);
         }
 
         // ── 그리기 도구
