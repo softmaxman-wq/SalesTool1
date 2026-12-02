@@ -88,38 +88,71 @@ namespace SalesTool
         { { "canada", "캐나다" }, { "usa", "미국" }, { "u.s.a", "미국" }, { "germany", "독일" }, { "australia", "호주" }, { "new zealand", "뉴질랜드" }, { "japan", "일본" },
           { "denmark", "덴마크" }, { "italy", "이탈리아" }, { "switzerland", "스위스" }, { "france", "프랑스" }, { "norway", "노르웨이" }, { "spain", "스페인" } };
 
+        // 상품명에 들어 있는 쓰임새 말 (상품명에 있는 것만: 위케어 → 위, 갱년기케어 → 갱년기)
+        static readonly string[][] Uses =
+        {
+            new[] { "갱년기", "갱년기" }, new[] { @"위\s*(케어|건강|편|보호)", "위" }, new[] { "혈당", "혈당" },
+            new[] { "다이어트|체지방|슬림", "다이어트" }, new[] { "기억력", "기억력" }, new[] { "인지력", "인지력" },
+            new[] { "여성|우먼", "여성" }, new[] { "키즈|어린이", "어린이" }, new[] { "면역", "면역" }, new[] { "배변", "배변" },
+        };
+        static string Use(string name)
+        {
+            foreach (var u in Uses) if (Regex.IsMatch(name ?? "", u[0])) return u[1];
+            return null;
+        }
+
         // 상품명·포장 글자·상세 글자에서 틀에 넣을 말을 뽑음 (질병·효능 말과 기간 말은 넣지 않음)
         public static FrameInfo Info(Job job)
         {
             var f = new FrameInfo();
             string name = job.Name ?? "", rep = job.RepText ?? "", ocr = job.OcrText ?? "";
             string all = name + "\n" + rep + "\n" + ocr;
-            f.Head = (job.Seed ?? "").Trim();
-            if (f.Head == "") f.Head = string.Join(" ", Regex.Split(name, @"\s+").Take(2));
-            string core = Regex.Split(f.Head, @"\s+")[0];
+            // 상품 종류 이름: "유산균 캡슐" 대신 손님이 찾는 말 (위 유산균, 갱년기 유산균, 100억 유산균, 17종 유산균)
+            string seed = (job.Seed ?? "").Trim();
+            string core = Regex.IsMatch(name + " " + seed, "유산균|프로바이오틱스|락토바실러스|비피더스") ? "유산균"
+                        : Regex.Replace(seed, @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환)$", "").Trim();
+            if (core == "") core = Regex.Split(name.Trim(), @"\s+").FirstOrDefault() ?? "";
+            // 숫자는 상품명·포장 글자에서만 (상세 글자의 "1억~100억 CFU 이상" 같은 기준 문구는 안 씀). 포장 글자는 가장 큰 수, 10억 미만은 안 씀
+            string billion = null;
+            foreach (var t in new[] { name, rep })
+            {
+                var best = Regex.Matches(t, @"(?<![\d~∼-])([1-9]\d{0,2}(?:,\d{3})?)\s*억(?!\s*[~∼-])").Cast<Match>()
+                    .Select(x => int.Parse(x.Groups[1].Value.Replace(",", ""))).Where(v => t == name || v >= 10).DefaultIfEmpty(0).Max();
+                if (best > 0) { billion = best.ToString("#,0") + "억"; break; }
+            }
+            string kindNum = null;
+            foreach (var t in new[] { name, rep })
+            {
+                var k = Regex.Match(t, @"(\d{1,2})\s*종");
+                int kn; if (k.Success && int.TryParse(k.Groups[1].Value, out kn) && kn >= 2) { kindNum = kn + "종"; break; }
+            }
+            string use = Use(name);
+            f.Head = use != null ? use + " " + core : billion != null ? billion + " " + core : kindNum != null ? kindNum + " " + core : core;
 
             var bigParts = new List<string>();
             var m = Regex.Match(all, @"(\d[\d,]*)\s*억\s*(?:CFU|cfu|마리)?\s*(보장|보증)");
-            if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU 보장" }); bigParts.Add(m.Groups[1].Value + "억CFU"); }
+            if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU 보장" }); }
             else
             {
                 m = Regex.Match(all, @"(\d[\d,]*)\s*억\s*(CFU|cfu)");
-                if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU" }); bigParts.Add(m.Groups[1].Value + "억CFU"); }
+                if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU" }); }
             }
+            if (billion != null && !f.Head.StartsWith(billion)) bigParts.Add(billion);
             var kinds = Regex.Matches(all, @"(\d{1,2})\s*종(?:의)?\s*(유산균|균주|프로바이오틱스|비타민|미네랄|아미노산|복합|혼합)?").Cast<Match>()
                 .Where(x => { int k; return int.TryParse(x.Groups[1].Value, out k) && k >= 2; }).OrderByDescending(x => x.Groups[2].Success).FirstOrDefault();
             if (kinds != null)
             {
                 string what = !kinds.Groups[2].Success ? core : (kinds.Groups[2].Value == "혼합" || kinds.Groups[2].Value == "복합") ? kinds.Groups[2].Value + " " + core : kinds.Groups[2].Value;
-                f.Pairs.Add(new[] { kinds.Groups[1].Value + "종", what }); bigParts.Add(kinds.Groups[1].Value + "종");
+                f.Pairs.Add(new[] { kinds.Groups[1].Value + "종", what });
             }
+            if (kindNum != null && !f.Head.StartsWith(kindNum)) bigParts.Add(kindNum);
             foreach (var t in new[] { name, rep, ocr })
             {
                 var c = Regex.Match(t, @"(\d{2,3})\s*(캡슐|정|포|스틱|구미|환|봉)(?![가-힣])");
                 if (c.Success) { f.Count = c.Groups[1].Value + c.Groups[2].Value; break; }
             }
             if (f.Pairs.Count < 2 && f.Count != null) { var c = Regex.Match(f.Count, @"(\d+)(.+)"); f.Pairs.Add(new[] { c.Groups[1].Value, c.Groups[2].Value }); }
-            f.Big = bigParts.Count > 0 ? string.Join(" ", bigParts) + " " + core : f.Head;
+            f.Big = bigParts.Count > 0 ? string.Join(" ", bigParts) + " " + core : f.Head;   // 종류 이름에 없는 숫자 (갱년기 유산균 → 100억 17종 유산균)
 
             // 나라: "캐나다 완제품", "원산지: 미국", "Made in CANADA"
             string country = null;

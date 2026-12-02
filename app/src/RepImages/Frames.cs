@@ -13,7 +13,7 @@ namespace RepImages
     // 네이버 대표이미지 틀에 넣을 글자 (상품마다 프로그램이 상품명·포장 글자·상세 글자에서 뽑음)
     public class FrameInfo
     {
-        public string Head = "";                              // 상품 종류 (시작 단어: 유산균 캡슐)
+        public string Head = "";                              // 상품 종류 이름 (위 유산균, 갱년기 유산균, 100억 유산균)
         public string Big = "";                               // 핵심 한 줄 (100억CFU 17종 유산균). 숫자가 없으면 Head
         public List<string[]> Pairs = new List<string[]>();   // 크게 쓸 숫자와 작은 말 ("100억","CFU 보장"), ("17종","유산균")
         public List<string> Chips = new List<string>();       // 짧은 특징 (캐나다 완제품, 장용성 캡슐, 60캡슐, 하루 한 캡슐)
@@ -190,7 +190,7 @@ namespace RepImages
             var inner = new RectangleF(80, by + 16, 840, 168);
             Fill(g, inner, Shade(acc, 0.55f));
             var tbox = Inset(inner, 40, 28); tbox.Width -= 130;   // 수량 표시는 띠 오른쪽 끝에 (상품 위에 두면 상품을 가림)
-            Text(g, f.Big, round, tbox, Color.White, Shade(acc, 0.3f), 6);
+            Text(g, f.Head, round, tbox, Color.White, Shade(acc, 0.3f), 6);   // 띠: 상품 종류 이름 (위 유산균, 100억 유산균)
             if (chips.Count > 0)
             {
                 var bar = new RectangleF(100, 830, 800, 125);
@@ -296,7 +296,8 @@ namespace RepImages
             g.Restore(st);
             Text(g, f.Head, square, new RectangleF(40, 36, 480, 60), acc, null, 0, StringAlignment.Near);
             Product(g, cut, new RectangleF(70, 150, 780, 660), 6, true);
-            string line = f.Big;
+            string line = f.Big != f.Head ? f.Big : string.Join(" · ", f.Chips.Take(2));
+            if (string.IsNullOrEmpty(line)) line = f.Head;
             var box = new RectangleF(60, 845, 880, 95);
             float w = TextWidth(g, line, square, box);
             using (var b = new SolidBrush(Color.FromArgb(255, 220, 90))) g.FillRectangle(b, 500 - w / 2 - 12, 915, w + 24, 28);
