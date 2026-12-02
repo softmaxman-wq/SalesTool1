@@ -35,11 +35,6 @@ namespace SalesTool
             return Pipeline.NaverImagePath(job, n);
         }
 
-        static string NaverFramed(Job job, AccountPlan plan, int n, Action<string> log = null)
-        {
-            return Build(job, plan, n, Pipeline.NaverImagePath(job, n), new[] { Pipeline.ImagePath(job, "naver", 1), Pipeline.ImagePath(job, "rep", 1) }, "frame", "네이버", log);
-        }
-
         // 쿠팡 대표이미지(1~6개). 네이버와 같은 원래 상품 사진(naver_1, 라벨 글자를 바꾸지 않은 것)에 같은 계정 틀을 씌움
         //  (rep_1 은 라벨을 "유산균 캡슐" 같은 시작 단어로 바꾼 사진이라 글자 조각이 남음 → 틀에는 쓰지 않음). "기본"이거나 실패하면 원래 rep_n
         public static string ForCoupang(Job job, AccountPlan plan, int n, Action<string> log = null)
@@ -56,7 +51,7 @@ namespace SalesTool
         static string Build(Job job, AccountPlan plan, int n, string plain, string[] sources, string prefix, string where, Action<string> log)
         {
             string style = StyleFor(plan);
-            if (style == Frames.Plain || !Frames.Names.Contains(style)) return plain;
+            if (!Frames.Names.Contains(style)) style = Frames.Plain;   // 기본(사진만)도 쿠팡은 "n개" 표시를 붙여 만듦
             try
             {
                 string src = sources.FirstOrDefault(File.Exists);

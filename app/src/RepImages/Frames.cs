@@ -148,6 +148,8 @@ namespace RepImages
         static int Clamp(float v) { return Math.Max(0, Math.Min(255, (int)v)); }
         static readonly Color Gold = Color.FromArgb(255, 200, 40), Navy = Color.FromArgb(28, 40, 84), Ink = Color.FromArgb(25, 25, 28);
 
+        public static string Qty(int count) { return count + "개"; }
+
         // ── 1000×1000 대표이미지
         public static Bitmap Render(string style, Bitmap cut, FrameInfo info, int count)
         {
@@ -161,7 +163,7 @@ namespace RepImages
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 var acc = MainColor(cut);
-                string qty = count >= 2 ? (count - 1) + "+1" : "1" + info.Unit;
+                string qty = Qty(count);   // 쿠팡 대표이미지: 1개 2개 … 6개 (1+1 같은 표시 안 씀)
                 switch (style)
                 {
                     case "가운데 띠": CenterBand(g, cut, info, acc, count); break;
@@ -170,7 +172,9 @@ namespace RepImages
                     case "테두리 액자": FrameBorder(g, cut, info, count); break;
                     case "대각선 리본": Ribbon(g, cut, info, acc, count, qty); break;
                     case "좌우 나눔": Split(g, cut, info, count); break;
-                    default: Product(g, cut, new RectangleF(40, 40, 920, 920), 0, false); break;
+                    default:   // 기본(사진만): 상품 사진 + 오른쪽 아래 수량
+                        Product(g, cut, new RectangleF(50, 50, 820, 820), 0, true);
+                        Circle(g, new PointF(870, 880), 88, acc, Color.White, qty, round, Color.White); break;
                 }
             }
             return bmp;
@@ -185,7 +189,7 @@ namespace RepImages
             Fill(g, new RectangleF(60, by, 880, 200), Shade(acc, 1.15f));
             var inner = new RectangleF(80, by + 16, 840, 168);
             Fill(g, inner, Shade(acc, 0.55f));
-            var tbox = Inset(inner, 40, 28); if (count >= 2) tbox.Width -= 130;   // 1+1 표시는 띠 오른쪽 끝에 (상품 위에 두면 상품을 가림)
+            var tbox = Inset(inner, 40, 28); tbox.Width -= 130;   // 수량 표시는 띠 오른쪽 끝에 (상품 위에 두면 상품을 가림)
             Text(g, f.Big, round, tbox, Color.White, Shade(acc, 0.3f), 6);
             if (chips.Count > 0)
             {
@@ -200,7 +204,7 @@ namespace RepImages
                     if (i > 0) using (var pen = new Pen(Color.FromArgb(210, 210, 220), 2) { DashStyle = DashStyle.Dot }) g.DrawLine(pen, r.X, bar.Y + 25, r.X, bar.Bottom - 25);
                 }
             }
-            if (count >= 2) Circle(g, new PointF(850, by + 100), 92, acc, Color.White, (count - 1) + "+1", round, Gold);
+            Circle(g, new PointF(850, by + 100), 92, acc, Color.White, Qty(count), round, Gold);
         }
 
         // 장 대표 #1: 왼쪽 위 이름표 + 오른쪽 아래 수량
@@ -226,7 +230,7 @@ namespace RepImages
             Fill(g, new RectangleF(0, 0, S, 232), dark);
             Fill(g, new RectangleF(0, 232, S, 18), Gold);
             string sub = f.Big != f.Head ? f.Big : string.Join(" · ", f.Chips.Take(3));
-            float tw = count >= 2 ? 770 : 900;   // 1+1 표시는 머리띠 오른쪽에 (상품 위에 두면 상품을 가림)
+            float tw = 770;   // 수량 표시는 머리띠 오른쪽에 (상품 위에 두면 상품을 가림)
             Text(g, f.Head, round, new RectangleF(50, 22, tw, string.IsNullOrEmpty(sub) ? 190 : 110), Color.White, null, 0);
             if (!string.IsNullOrEmpty(sub)) Text(g, sub, round, new RectangleF(70, 145, tw - 40, 62), Gold, null, 0);
             var chips = f.Chips.Take(3).ToList();
@@ -241,7 +245,7 @@ namespace RepImages
                 if (two.Length == 1) Text(g, two[0], round, new RectangleF(c.X - 70, c.Y - 30, 140, 60), Color.White, null, 0);
                 else { Text(g, two[0], round, new RectangleF(c.X - 70, c.Y - 52, 140, 48), Color.White, null, 0); Text(g, two[1], round, new RectangleF(c.X - 70, c.Y + 4, 140, 48), Color.White, null, 0); }
             }
-            if (count >= 2) Circle(g, new PointF(895, 118), 88, Gold, Color.White, (count - 1) + "+1", round, dark);
+            Circle(g, new PointF(895, 118), 88, Gold, Color.White, Qty(count), round, dark);
         }
 
         // 내 #3: 둥근 테두리 액자 + 아래 이름표 + 오른쪽 위 동그라미 스티커
@@ -252,15 +256,15 @@ namespace RepImages
             var two = TwoLines(f.Head);
             Text(g, two[0], round, new RectangleF(60, 55, 330, 85), Navy, null, 0, StringAlignment.Near);
             if (two.Length > 1) Text(g, two[1], round, new RectangleF(60, 140, 330, 60), Navy, null, 0, StringAlignment.Near);
-            // 스티커: 1+1 / 원산지 / 개수
+            // 스티커: 수량 (1개 … 6개)
             var c = new PointF(845, 150);
-            if (count >= 2 || f.Origin != null || f.Count != null)
+            if (true)
             {
                 g.FillEllipse(Brushes.White, c.X - 105, c.Y - 105, 210, 210);
                 using (var pen = new Pen(Navy, 10)) g.DrawEllipse(pen, c.X - 100, c.Y - 100, 200, 200);
                 var red = Color.FromArgb(200, 30, 40);
                 using (var pen = new Pen(red, 4)) g.DrawEllipse(pen, c.X - 84, c.Y - 84, 168, 168);
-                if (count >= 2) Text(g, (count - 1) + "+1", round, new RectangleF(c.X - 70, c.Y - 45, 140, 90), red, null, 0);
+                if (count >= 1) Text(g, Qty(count), round, new RectangleF(c.X - 70, c.Y - 45, 140, 90), red, null, 0);
                 else if (f.Origin != null)
                 {
                     Text(g, "MADE IN", plainFont, new RectangleF(c.X - 55, c.Y - 62, 110, 30), red, null, 0, StringAlignment.Center, FontStyle.Bold);
@@ -268,7 +272,7 @@ namespace RepImages
                 }
                 else Text(g, f.Count, round, new RectangleF(c.X - 70, c.Y - 35, 140, 70), Navy, null, 0);
             }
-            bool originShown = count < 2 && f.Origin != null;
+            bool originShown = false;
             var words = f.Chips.Where(x => !(originShown && x.StartsWith(f.Origin))).Take(2).ToList();
             string tab = words.Count > 0 ? string.Join(" · ", words) : f.Big;
             var t = new RectangleF(150, 838, 700, 130);
@@ -285,7 +289,7 @@ namespace RepImages
                 g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(582, 0), new PointF(1000, 418), new PointF(1000, 440) });
                 g.FillPolygon(b, new[] { new PointF(738, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 262) });
             }
-            string rib = count >= 2 ? qty : (f.Count ?? qty);
+            string rib = qty;
             var st = g.Save();
             g.TranslateTransform(835, 175); g.RotateTransform(45);   // 리본 가운데 줄 (y = x - 660)
             Text(g, rib, square, new RectangleF(-140, -48, 280, 96), Color.White, null, 0);
@@ -316,7 +320,7 @@ namespace RepImages
                 Text(g, pairs[1][0], square, new RectangleF(40, 350, 330, 150), Gold, null, 0, StringAlignment.Near);
                 if (pairs[1][1] != "") Text(g, pairs[1][1], square, new RectangleF(44, 505, 320, 70), Color.White, null, 0, StringAlignment.Near);
             }
-            if (count >= 2) Circle(g, new PointF(200, 700), 80, Gold, Color.FromArgb(22, 22, 26), (count - 1) + "+1", square, Ink);
+            Circle(g, new PointF(200, 700), 80, Gold, Color.FromArgb(22, 22, 26), Qty(count), square, Ink);
             var chips = f.Chips.Take(2).ToList();
             for (int i = 0; i < chips.Count; i++) Text(g, chips[i], square, new RectangleF(44, 840 + i * 55, 330, 46), gray, null, 0, StringAlignment.Near);
         }
