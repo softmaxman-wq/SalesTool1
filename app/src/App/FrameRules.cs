@@ -1,0 +1,132 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace SalesTool
+{
+    // 쿠팡 대표이미지 띠 문구 규칙 (frame_rules.json 에 저장, 손으로 고쳐도 됨)
+    //  띠 = [쓰임새] + 상품 종류 이름 (위 유산균, 여성 멀티비타민) 또는 핵심 숫자 + 종류 (100억 유산균, 비타민D 4000IU)
+    //  처음 보는 상품 종류는 시작 단어에서 이름을 뽑아 규칙에 더해 둠 (학습)
+    public class FrameKind
+    {
+        public string Match = "";     // 상품명·시작 단어에 이 말이 있으면 이 종류
+        public string Core = "";      // 띠에 쓸 종류 이름
+        public string Num = "";       // 핵심 숫자 찾기 (포장 글자·상품명에서, 첫 묶음이 숫자)
+        public string Head = "";      // 숫자가 있을 때 띠 문구 ({n} = 숫자). 비우면 띠는 종류 이름, 숫자는 아래 작은 글자
+        public string Sub = "";       // 숫자를 아래 작은 글자로 쓸 때 ({n})
+        public bool Learned;          // 프로그램이 처음 보는 상품에서 배운 것
+    }
+
+    public class FrameRuleBook
+    {
+        public int Version;
+        public List<string[]> Uses = new List<string[]>();     // [상품명에 있는 말, 띠에 쓸 말]
+        public List<FrameKind> Kinds = new List<FrameKind>();
+        public List<string> Never = new List<string>();        // 숫자 바로 뒤에 오면 안 쓰는 말 (투입: 넣은 수이지 보장 수가 아님)
+    }
+
+    public static class FrameRules
+    {
+        const int Ver = 1;
+        public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
+        static FrameRuleBook book;
+        static readonly object gate = new object();
+
+        static FrameKind K(string match, string core, string num = "", string head = "", string sub = "")
+        { return new FrameKind { Match = match, Core = core, Num = num, Head = head, Sub = sub }; }
+
+        static FrameRuleBook Defaults()
+        {
+            var b = new FrameRuleBook { Version = Ver };
+            foreach (var u in new[] {
+                new[] { "갱년기", "갱년기" }, new[] { @"위\s*(케어|건강|편|보호)", "위" }, new[] { "혈당", "혈당" },
+                new[] { "다이어트|체지방|슬림", "다이어트" }, new[] { "기억력", "기억력" }, new[] { "인지력", "인지력" },
+                new[] { "임산부|임신", "임산부" }, new[] { "여성|우먼|woman", "여성" }, new[] { "남성|맨즈|men", "남성" },
+                new[] { "키즈|어린이|아기|베이비", "어린이" }, new[] { "시니어|실버", "시니어" }, new[] { "면역", "면역" }, new[] { "배변", "배변" } })
+                b.Uses.Add(u);
+            b.Never.AddRange(new[] { "투입", "투 입", "넣", "원" });   // 500억 투입 = 넣은 수(보장 수 아님), 1억원 = 돈
+            b.Kinds.AddRange(new[] {
+                K("유산균|프로바이오틱스|락토바실러스|비피더스|probiotic", "유산균"),   // 숫자: 보장·함유 억 CFU, 종 수 (따로 처리)
+                K("크릴", "크릴오일", @"인지질\D{0,6}(\d{2})\s*%", "", "인지질 {n}%"),
+                K("rTG|알티지", "rTG 오메가3", @"(?:EPA|DHA)[^\d]{0,15}(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
+                K("오메가|omega|피쉬오일|어유", "오메가3", @"(?:EPA|DHA)[^\d]{0,15}(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
+                K("홍화씨", "홍화씨유"), K("아마씨", "아마씨유"), K("달맞이|감마리놀렌", "감마리놀렌산"),
+                K(@"비타민\s*D|vitamin\s*D", "비타민D", @"(\d[\d,]{2,})\s*IU", "비타민D {n}IU"),
+                K(@"비타민\s*C|vitamin\s*C", "비타민C", @"(\d[\d,]{2,})\s*mg", "비타민C {n}mg"),
+                K("멀티비타민|종합비타민|멀티 비타민", "멀티비타민", @"(\d{2})\s*종", "{n}종 멀티비타민"),
+                K(@"비타민\s*B|활성비타민", "비타민B"),
+                K("지아잔틴", "루테인 지아잔틴", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg"),
+                K("루테인", "루테인", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg"),
+                K("밀크씨슬|밀크시슬|실리마린", "밀크씨슬", @"실리마린\D{0,8}(\d{2,3})\s*mg", "", "실리마린 {n}mg"),
+                K("저분자.{0,6}콜라겐", "저분자 콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤"),
+                K("콜라겐", "콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤 저분자"),
+                K("홍삼", "홍삼", @"진세노사이드[^\n]{0,30}?(\d+(?:\.\d+)?)\s*mg", "", "진세노사이드 {n}mg"),
+                K("프로폴리스", "프로폴리스", @"플라보노이드\D{0,10}(\d+(?:\.\d+)?)\s*mg", "", "플라보노이드 {n}mg"),
+                K("코엔자임|코큐텐|Q10", "코엔자임Q10"),
+                K("쏘팔메토|소팔메토", "쏘팔메토", @"로르산\D{0,8}(\d{2,3})\s*mg", "", "로르산 {n}mg"),
+                K("맥주효모", "맥주효모"), K("마그네슘", "마그네슘"), K("아연", "아연"), K("철분", "철분"), K("칼슘", "칼슘"), K("엽산", "엽산"), K("비오틴", "비오틴"),
+                K("글루코사민", "글루코사민"), K(@"MSM|엠에스엠", "MSM"), K("보스웰리아", "보스웰리아"), K("초록입홍합", "초록입홍합"),
+                K("가르시니아", "가르시니아"), K("차전자피", "차전자피"), K("프로틴|단백질", "단백질"),
+                K("흑마늘", "흑마늘"), K("석류", "석류"), K("노니", "노니"), K("스피루리나", "스피루리나"), K("클로렐라", "클로렐라"),
+            });
+            return b;
+        }
+
+        public static FrameRuleBook Book
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (book != null) return book;
+                    var d = Defaults();
+                    var b = File.Exists(FilePath) ? Store.Load<FrameRuleBook>(FilePath) : null;
+                    if (b == null || b.Kinds == null || b.Kinds.Count == 0) b = d;
+                    else if (b.Version < Ver)   // 프로그램이 새 규칙을 가져오면 손으로 고친 것·배운 것은 두고 없는 것만 더함
+                    {
+                        foreach (var k in d.Kinds) if (!b.Kinds.Any(x => x.Core == k.Core)) b.Kinds.Insert(Math.Min(b.Kinds.Count, d.Kinds.IndexOf(k)), k);
+                        foreach (var u in d.Uses) if (!b.Uses.Any(x => x[1] == u[1])) b.Uses.Add(u);
+                        foreach (var n in d.Never) if (!b.Never.Contains(n)) b.Never.Add(n);
+                        b.Version = Ver;
+                    }
+                    book = b;
+                    try { if (!File.Exists(FilePath) || b == d || b.Version == Ver) Store.Save(FilePath, b); } catch { }
+                    return book;
+                }
+            }
+        }
+
+        public static string Use(string name)
+        {
+            foreach (var u in Book.Uses)
+                try { if (Regex.IsMatch(name ?? "", u[0], RegexOptions.IgnoreCase)) return u[1]; } catch { }
+            return null;
+        }
+
+        // 상품 종류. 규칙에 없으면 시작 단어에서 뽑아 배워 둠
+        public static FrameKind KindFor(string name, string seed)
+        {
+            string text = (name ?? "") + " " + (seed ?? "");
+            foreach (var k in Book.Kinds)
+                try { if (k.Match != "" && Regex.IsMatch(text, k.Match, RegexOptions.IgnoreCase)) return k; } catch { }
+            string core = Regex.Replace((seed ?? "").Trim(), @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|액|병)$", "").Trim();
+            if (core == "") core = Regex.Split((name ?? "").Trim(), @"\s+").FirstOrDefault() ?? "";
+            if (core == "" || core.Length > 12) return new FrameKind { Core = core };
+            var nk = new FrameKind { Match = Regex.Escape(core), Core = core, Learned = true };
+            lock (gate) { Book.Kinds.Add(nk); try { Store.Save(FilePath, Book); } catch { } }
+            return nk;
+        }
+
+        // 숫자 바로 뒤에 "투입" 같은 말이 오면 그 숫자는 안 씀
+        public static bool Banned(string text, int end)
+        {
+            string after = text.Substring(end, Math.Min(14, text.Length - end));
+            after = Regex.Replace(after, @"^\s*(마리|개|CFU|cfu|유산균|균|의|를|을)?\s*(를|을)?\s*", "");
+            foreach (var n in Book.Never) if (n.Trim() != "" && after.StartsWith(n.Trim())) return true;
+            string before = text.Substring(Math.Max(0, end - 30), Math.Min(30, end));
+            return Regex.IsMatch(before, @"(최대|원료\s*기준|총)[^\d\n]{0,12}[\d,.()]*\s*\d[\d,]*\s*억?$");   // "최대 100억 CFU"(법 기준 문구), "총 800억"
+        }
+    }
+}
