@@ -119,7 +119,7 @@ namespace SalesTool
             //  규칙은 frame_rules.json (처음 보는 종류는 배워서 더함)
             string seed = (job.Seed ?? "").Trim();
             var kind = FrameRules.KindFor(name, seed);
-            string core = kind.Core;
+            string core = FrameRules.CoreFor(kind, name + " " + rep);
             bool pro = core == "유산균";
             string use = FrameRules.Use(name);
             string billion = pro ? Billion(name, rep, ocr) : null;
@@ -131,15 +131,23 @@ namespace SalesTool
                     int kn; if (k.Success && int.TryParse(k.Groups[1].Value, out kn) && kn >= 2) { kindNum = kn + "종"; break; }
                 }
             string numHead = null, numSub = null;
-            if (!pro && kind.Num != "")
-                foreach (var t in new[] { name, rep, ocr })
+            if (!pro)   // 먼저 찾을 숫자(빌베리 150mg)부터, 없으면 기본 숫자(루테인 20mg)
+            {
+                var tries = (kind.Alts ?? new List<string[]>()).Select(a => new[] { a[0], "", a[1] }).ToList();
+                if (kind.Num != "") tries.Add(new[] { kind.Num, kind.Head, kind.Sub });
+                foreach (var tr in tries)
                 {
-                    Match k = null; try { k = Regex.Match(t, kind.Num, RegexOptions.IgnoreCase); } catch { }
-                    if (k == null || !k.Success || FrameRules.Banned(t, k.Index + k.Length)) continue;
-                    string n = k.Groups[1].Value;
-                    if (kind.Head != "") numHead = kind.Head.Replace("{n}", n); else if (kind.Sub != "") numSub = kind.Sub.Replace("{n}", n);
-                    break;
+                    foreach (var t in new[] { name, rep, ocr })
+                    {
+                        Match k = null; try { k = Regex.Match(t, tr[0], RegexOptions.IgnoreCase); } catch { }
+                        if (k == null || !k.Success || FrameRules.Banned(t, k.Index + k.Length)) continue;
+                        string n = k.Groups[1].Value, unit = k.Groups.Count > 2 ? k.Groups[2].Value : "";
+                        if (tr[1] != "") numHead = tr[1].Replace("{n}", n).Replace("{u}", unit); else if (tr[2] != "") numSub = tr[2].Replace("{n}", n).Replace("{u}", unit);
+                        break;
+                    }
+                    if (numHead != null || numSub != null) break;
                 }
+            }
             f.Head = use != null ? use + " " + core
                    : pro ? (billion != null ? billion + " " + core : kindNum != null ? kindNum + " " + core : core)
                    : numHead ?? core;

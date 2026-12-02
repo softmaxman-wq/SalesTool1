@@ -16,6 +16,8 @@ namespace SalesTool
         public string Num = "";       // 핵심 숫자 찾기 (포장 글자·상품명에서, 첫 묶음이 숫자)
         public string Head = "";      // 숫자가 있을 때 띠 문구 ({n} = 숫자). 비우면 띠는 종류 이름, 숫자는 아래 작은 글자
         public string Sub = "";       // 숫자를 아래 작은 글자로 쓸 때 ({n})
+        public List<string[]> Adds = new List<string[]>();   // [상품명·포장 글자에 이 말이 있으면, 종류 이름 뒤에 붙일 말] (루테인 지아잔틴)
+        public List<string[]> Alts = new List<string[]>();   // [먼저 찾을 숫자, 아래 작은 글자] (빌베리 150mg). {n} 숫자, {u} 단위
         public bool Learned;          // 프로그램이 처음 보는 상품에서 배운 것
     }
 
@@ -29,13 +31,32 @@ namespace SalesTool
 
     public static class FrameRules
     {
-        const int Ver = 1;
+        const int Ver = 2;
         public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
         static FrameRuleBook book;
         static readonly object gate = new object();
 
         static FrameKind K(string match, string core, string num = "", string head = "", string sub = "")
         { return new FrameKind { Match = match, Core = core, Num = num, Head = head, Sub = sub }; }
+
+        // 눈 건강 제품: 루테인 + 지아잔틴·아스타잔틴 같이 들었으면 이름에 함께 (루테인 지아잔틴), 빌베리가 있으면 빌베리 양을 먼저
+        static FrameKind Eye(FrameKind k)
+        {
+            k.Adds.Add(new[] { "지아잔틴|제아잔틴", "지아잔틴" });
+            k.Adds.Add(new[] { "아스타잔틴", "아스타잔틴" });
+            k.Alts.Add(new[] { @"빌베리[^\n\d]{0,20}(\d[\d,.]*)\s*(mg|㎎|g)\b", "빌베리 {n}{u}" });
+            return k;
+        }
+
+        // 종류 이름 만들기: 기본 이름 + 같이 든 성분 (루테인이 없으면 같이 든 성분만: 아스타잔틴)
+        public static string CoreFor(FrameKind k, string text)
+        {
+            if (k.Adds == null || k.Adds.Count == 0) return k.Core;
+            var words = new List<string>();
+            if (text.IndexOf(k.Core, StringComparison.OrdinalIgnoreCase) >= 0) words.Add(k.Core);
+            foreach (var a in k.Adds) try { if (Regex.IsMatch(text, a[0], RegexOptions.IgnoreCase) && !words.Contains(a[1])) words.Add(a[1]); } catch { }
+            return words.Count > 0 ? string.Join(" ", words) : k.Core;
+        }
 
         static FrameRuleBook Defaults()
         {
@@ -57,8 +78,8 @@ namespace SalesTool
                 K(@"비타민\s*C|vitamin\s*C", "비타민C", @"(\d[\d,]{2,})\s*mg", "비타민C {n}mg"),
                 K("멀티비타민|종합비타민|멀티 비타민", "멀티비타민", @"(\d{2})\s*종", "{n}종 멀티비타민"),
                 K(@"비타민\s*B|활성비타민", "비타민B"),
-                K("지아잔틴", "루테인 지아잔틴", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg"),
-                K("루테인", "루테인", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg"),
+                Eye(K("루테인|지아잔틴|아스타잔틴", "루테인", @"루테인\D{0,8}(\d{2})\s*mg", "", "루테인 {n}mg")),
+                Eye(K("빌베리", "빌베리")),
                 K("밀크씨슬|밀크시슬|실리마린", "밀크씨슬", @"실리마린\D{0,8}(\d{2,3})\s*mg", "", "실리마린 {n}mg"),
                 K("저분자.{0,6}콜라겐", "저분자 콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤"),
                 K("콜라겐", "콜라겐", @"(\d[\d,]*)\s*(?:달톤|Da\b)", "", "{n}달톤 저분자"),
@@ -84,9 +105,10 @@ namespace SalesTool
                     var d = Defaults();
                     var b = File.Exists(FilePath) ? Store.Load<FrameRuleBook>(FilePath) : null;
                     if (b == null || b.Kinds == null || b.Kinds.Count == 0) b = d;
-                    else if (b.Version < Ver)   // 프로그램이 새 규칙을 가져오면 손으로 고친 것·배운 것은 두고 없는 것만 더함
+                    else if (b.Version < Ver)   // 프로그램이 새 규칙을 가져오면 기본 규칙은 새것으로, 배운 것·직접 더한 종류는 그대로 둠
                     {
-                        foreach (var k in d.Kinds) if (!b.Kinds.Any(x => x.Core == k.Core)) b.Kinds.Insert(Math.Min(b.Kinds.Count, d.Kinds.IndexOf(k)), k);
+                        var mine = b.Kinds.Where(x => x.Learned || !d.Kinds.Any(y => y.Core == x.Core) && x.Core != "루테인 지아잔틴").ToList();
+                        b.Kinds = d.Kinds.Concat(mine).ToList();
                         foreach (var u in d.Uses) if (!b.Uses.Any(x => x[1] == u[1])) b.Uses.Add(u);
                         foreach (var n in d.Never) if (!b.Never.Contains(n)) b.Never.Add(n);
                         b.Version = Ver;
