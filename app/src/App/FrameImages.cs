@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using RepImages;
+
+namespace SalesTool
+{
+    // 계정(사업자)마다 다른 네이버 대표이미지 틀 (설정 [계정별 등록]의 "대표이미지 틀")
+    //  비워 두면: 이 PC 상품명 번호가 0 인 PC(사장님) = 가운데 띠 / 위쪽 머리띠 / 테두리 액자,
+    //            다른 PC(장 대표) = 이름표+수량 / 대각선 리본 / 좌우 나눔
+    public static class FrameImages
+    {
+        public const string Auto = "자동";
+        static readonly string[] Mine = { "가운데 띠", "위쪽 머리띠", "테두리 액자" };
+        static readonly string[] Other = { "이름표+수량", "대각선 리본", "좌우 나눔" };
+
+        public static string StyleFor(AccountPlan plan)
+        {
+            string s = plan.ImageFrame;
+            if (string.IsNullOrWhiteSpace(s) || s == Auto)
+            {
+                int i; if (!int.TryParse(plan.Id, out i) || i < 1 || i > 3) i = 1;
+                return (Naming.PcStyle == 0 ? Mine : Other)[i - 1];
+            }
+            return s;
+        }
+
+        // 그 계정의 n개짜리 네이버 대표이미지 파일. 틀이 "기본"이거나 만들기에 실패하면 원래 사진(naver_n)
+        public static string For(Job job, AccountPlan plan, int n, Action<string> log = null)
+        {
+            string plain = Pipeline.NaverImagePath(job, n);
+            string style = StyleFor(plan);
+            if (style == Frames.Plain || !Frames.Names.Contains(style)) return plain;
+            try
+            {
+                string src = Pipeline.ImagePath(job, "naver", 1);
+                if (!File.Exists(src)) src = Pipeline.ImagePath(job, "rep", 1);
+                if (!File.Exists(src)) return plain;
+                string path = Path.Combine(Store.JobDir(job.Code), "frame" + plan.Id + "_" + n + ".jpg");
+                Make(job, style, src, n, path);
+                return path;
+            }
+            catch (Exception ex) { if (log != null) log("#" + plan.Id + " 대표이미지 틀 만들기 실패, 원래 사진으로 등록: " + ex.Message); return plain; }
+        }
+
+        public static void Make(Job job, string style, string srcFile, int n, string outFile)
+        {
+            var info = Info(job);
+            using (var src = new Bitmap(srcFile))
+            using (var cut = Frames.Cutout(src))
+            using (var bmp = Frames.Render(style, cut, info, n))
+            {
+                var enc = ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == ImageFormat.Jpeg.Guid);
+                var q = new EncoderParameters(1); q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 93L);
+                bmp.Save(outFile, enc, q);
+            }
+        }
+
+        static readonly string[] Countries = { "캐나다", "미국", "독일", "호주", "뉴질랜드", "일본", "덴마크", "이탈리아", "스위스", "프랑스", "영국", "노르웨이", "스페인", "벨기에", "네덜란드" };
+        static readonly Dictionary<string, string> English = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        { { "canada", "캐나다" }, { "usa", "미국" }, { "u.s.a", "미국" }, { "germany", "독일" }, { "australia", "호주" }, { "new zealand", "뉴질랜드" }, { "japan", "일본" },
+          { "denmark", "덴마크" }, { "italy", "이탈리아" }, { "switzerland", "스위스" }, { "france", "프랑스" }, { "norway", "노르웨이" }, { "spain", "스페인" } };
+
+        // 상품명·포장 글자·상세 글자에서 틀에 넣을 말을 뽑음 (질병·효능 말과 기간 말은 넣지 않음)
+        public static FrameInfo Info(Job job)
+        {
+            var f = new FrameInfo();
+            string name = job.Name ?? "", rep = job.RepText ?? "", ocr = job.OcrText ?? "";
+            string all = name + "\n" + rep + "\n" + ocr;
+            f.Head = (job.Seed ?? "").Trim();
+            if (f.Head == "") f.Head = string.Join(" ", Regex.Split(name, @"\s+").Take(2));
+            string core = Regex.Split(f.Head, @"\s+")[0];
+
+            var bigParts = new List<string>();
+            var m = Regex.Match(all, @"(\d[\d,]*)\s*억\s*(?:CFU|cfu|마리)?\s*(보장|보증)");
+            if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU 보장" }); bigParts.Add(m.Groups[1].Value + "억CFU"); }
+            else
+            {
+                m = Regex.Match(all, @"(\d[\d,]*)\s*억\s*(CFU|cfu)");
+                if (m.Success) { f.Pairs.Add(new[] { m.Groups[1].Value + "억", "CFU" }); bigParts.Add(m.Groups[1].Value + "억CFU"); }
+            }
+            var kinds = Regex.Matches(all, @"(\d{1,2})\s*종(?:의)?\s*(유산균|균주|프로바이오틱스|비타민|미네랄|아미노산|복합|혼합)?").Cast<Match>()
+                .Where(x => { int k; return int.TryParse(x.Groups[1].Value, out k) && k >= 2; }).OrderByDescending(x => x.Groups[2].Success).FirstOrDefault();
+            if (kinds != null)
+            {
+                string what = !kinds.Groups[2].Success ? core : (kinds.Groups[2].Value == "혼합" || kinds.Groups[2].Value == "복합") ? kinds.Groups[2].Value + " " + core : kinds.Groups[2].Value;
+                f.Pairs.Add(new[] { kinds.Groups[1].Value + "종", what }); bigParts.Add(kinds.Groups[1].Value + "종");
+            }
+            foreach (var t in new[] { name, rep, ocr })
+            {
+                var c = Regex.Match(t, @"(\d{2,3})\s*(캡슐|정|포|스틱|구미|환|봉)(?![가-힣])");
+                if (c.Success) { f.Count = c.Groups[1].Value + c.Groups[2].Value; break; }
+            }
+            if (f.Pairs.Count < 2 && f.Count != null) { var c = Regex.Match(f.Count, @"(\d+)(.+)"); f.Pairs.Add(new[] { c.Groups[1].Value, c.Groups[2].Value }); }
+            f.Big = bigParts.Count > 0 ? string.Join(" ", bigParts) + " " + core : f.Head;
+
+            // 나라: "캐나다 완제품", "원산지: 미국", "Made in CANADA"
+            string country = null;
+            var o = Regex.Match(all, "(" + string.Join("|", Countries) + @")\s*(완제품|직수입|수입|제조|생산)");   // "영국산/해조분말" 같은 원료 원산지는 제품 원산지가 아님
+            if (o.Success) country = o.Groups[1].Value;
+            if (country == null) { o = Regex.Match(all, "원산지\\s*[:：]?\\s*(" + string.Join("|", Countries) + ")"); if (o.Success) country = o.Groups[1].Value; }
+            if (country == null) { o = Regex.Match(all, @"made\s*in\s*(canada|u\.?s\.?a|germany|australia|new\s*zealand|japan|denmark|italy|switzerland|france|norway|spain)", RegexOptions.IgnoreCase); if (o.Success) country = English[Regex.Replace(o.Groups[1].Value, @"\s+", " ")]; }
+            if (country != null)
+            {
+                f.Origin = country;
+                f.Chips.Add(country + (Regex.IsMatch(all, country + @"\s*완제품") ? " 완제품" : Regex.IsMatch(all, country + @"\s*(직수입|수입)") ? " 직수입" : " 제조"));
+            }
+            if (Regex.IsMatch(all, "장용성")) f.Chips.Add("장용성 캡슐");
+            else if (Regex.IsMatch(all, @"식물성\s*캡슐")) f.Chips.Add("식물성 캡슐");
+            if (Regex.IsMatch(all, "동결\\s*건조")) f.Chips.Add("동결건조");
+            if (Regex.IsMatch(all, @"rTG|알티지", RegexOptions.IgnoreCase)) f.Chips.Add("rTG");
+            var dose = Regex.Match(all, @"(?:1일|하루)\s*(1|한|2|두)\s*(캡슐|정|포|알|스틱)");
+            if (dose.Success) f.Chips.Add("하루 " + (dose.Groups[1].Value == "1" ? "한" : dose.Groups[1].Value == "2" ? "두" : dose.Groups[1].Value) + " " + dose.Groups[2].Value);
+            if (f.Count != null) f.Chips.Add(f.Count);
+            if (job.Health) f.Chips.Add("건강기능식품");
+            f.Chips = f.Chips.Where(x => !TagClean.Disease(x) && !Regex.IsMatch(x, @"개월|일분")).Distinct().ToList();
+
+            var u = Regex.Match(name, @"(병|통|박스|box|BOX|팩|봉|개입)");
+            f.Unit = u.Success ? (u.Value.ToLowerInvariant() == "box" ? "박스" : u.Value == "개입" ? "박스" : u.Value)
+                   : (job.Health || Regex.IsMatch(name + rep, "캡슐|정제")) ? "박스" : "개";
+            return f;
+        }
+    }
+}

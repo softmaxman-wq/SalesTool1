@@ -112,6 +112,7 @@ namespace SalesTool
         public string BusinessId = "";    // 사업자명 또는 사업자번호
         public string NameStyle = "기본"; // "기본", "브랜드 앞", "효능 앞", "함량 앞"
         public string NaverTemplate = "", CoupangTemplate = "";
+        public string ImageFrame = "";    // 네이버 대표이미지 틀 (비우면 자동: PC·계정마다 다른 틀)
         public string NaverCounts = "1,2";
         public string CoupangCounts = "1,3,5";
         public string Suffix { get { return Id == "1" ? "" : "_" + Id; } }

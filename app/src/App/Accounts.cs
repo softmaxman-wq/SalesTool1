@@ -112,7 +112,7 @@ namespace SalesTool
                     string name; job.Names.TryGetValue(key, out name);
                     var item = new NaverItem
                     {
-                        Name = name, ImageFile = Pipeline.NaverImagePath(job, n), Price = job.Prices[n],
+                        Name = name, ImageFile = FrameImages.For(job, plan, n, log), Price = job.Prices[n],
                         SellerCode = n == 1 ? job.Code : job.Code + "x" + n, Amount = n == 1 ? job.Volume : Double(job.Volume), Packs = n
                     };
                     item.ExtraImages.AddRange(extras);

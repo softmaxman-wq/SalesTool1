@@ -1116,7 +1116,7 @@ namespace SalesTool
             var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12) };
             settingsTab.Controls.Add(flow);
             flow.Controls.Add(Section("계정별 등록 (#1 #2 #3 은 서로 다른 판매자 계정)"));
-            flow.Controls.Add(Row(Lbl("", 70), Lbl("사업자ID", 95), Lbl("상품명 스타일", 90), Lbl("네이버 틀번호", 115), Lbl("쿠팡 틀번호", 115), Lbl("스토어수", 75), Lbl("쿠팡수", 75), Lbl("msgood 로그인", 170), Lbl("키 상태", 150)));
+            flow.Controls.Add(Row(Lbl("", 70), Lbl("사업자ID", 95), Lbl("상품명 스타일", 90), Lbl("대표이미지 틀", 105), Lbl("네이버 틀번호", 115), Lbl("쿠팡 틀번호", 115), Lbl("스토어수", 75), Lbl("쿠팡수", 75), Lbl("msgood 로그인", 170), Lbl("키 상태", 150)));
             var rows = new List<AccountRowControls>();
             foreach (var a in set.Accounts)
             {
@@ -1125,6 +1125,9 @@ namespace SalesTool
                 var style = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList };
                 style.Items.AddRange(new object[] { "기본", "브랜드 앞", "효능 앞", "함량 앞" });
                 style.SelectedItem = string.IsNullOrEmpty(a.NameStyle) ? "기본" : a.NameStyle;
+                var frame = new ComboBox { Width = 105, DropDownStyle = ComboBoxStyle.DropDownList };
+                frame.Items.Add(FrameImages.Auto); frame.Items.AddRange(RepImages.Frames.Names);
+                frame.SelectedItem = string.IsNullOrEmpty(a.ImageFrame) || !frame.Items.Contains(a.ImageFrame) ? FrameImages.Auto : a.ImageFrame;
                 var nt = new TextBox { Width = 115, Text = a.NaverTemplate };
                 var ct = new TextBox { Width = 115, Text = a.CoupangTemplate };
                 var nc = new TextBox { Width = 75, Text = a.NaverCounts };
@@ -1137,21 +1140,22 @@ namespace SalesTool
                 string keys;
                 try { var c = Accounts.Config(a.Id); keys = c == null ? "키 파일 없음" : (c.HasNaver ? "네이버 ✔" : "네이버 키 없음") + " · " + (c.HasCoupang ? "쿠팡 ✔" : "쿠팡 키 없음"); }
                 catch (Exception ex) { keys = "키 파일 오류: " + ex.Message; }
-                flow.Controls.Add(Row(use, bid, style, nt, ct, nc, cc, mgBtn, mgLabel, Note(keys)));
+                flow.Controls.Add(Row(use, bid, style, frame, nt, ct, nc, cc, mgBtn, mgLabel, Note(keys)));
                 rows.Add(new AccountRowControls { Plan = a, Use = use, BusinessId = bid, Style = style, NaverTemplate = nt, CoupangTemplate = ct, NaverCounts = nc, CoupangCounts = cc });
                 // 계정 줄은 고치는 즉시 저장 ([저장]을 안 누르고 [msgood 로그인] 등을 눌러 화면이 다시 그려지면 입력이 사라지던 문제)
                 var plan = a;
                 EventHandler commit = (s, e) =>
                 {
-                    plan.Use = use.Checked; plan.BusinessId = bid.Text.Trim(); plan.NameStyle = Convert.ToString(style.SelectedItem);
+                    plan.Use = use.Checked; plan.BusinessId = bid.Text.Trim(); plan.NameStyle = Convert.ToString(style.SelectedItem); plan.ImageFrame = Convert.ToString(frame.SelectedItem);
                     plan.NaverTemplate = nt.Text.Trim(); plan.CoupangTemplate = ct.Text.Trim(); plan.NaverCounts = nc.Text.Trim(); plan.CoupangCounts = cc.Text.Trim();
                     try { Store.Save(Store.SettingsPath, set); } catch { }
                 };
-                use.CheckedChanged += commit; style.SelectedIndexChanged += commit;
+                use.CheckedChanged += commit; style.SelectedIndexChanged += commit; frame.SelectedIndexChanged += commit;
                 foreach (var tb in new[] { bid, nt, ct, nc, cc }) tb.TextChanged += commit;
             }
             flow.Controls.Add(Note("사업자ID: PC 간 상품명 공유 기록에 남길 사업자 식별자 (예: 상호 또는 사업자번호).\n" +
                                    "상품명 스타일: 기본(키워드 순) / 브랜드 앞 / 효능 앞 / 함량 앞.\n" +
+                                   "대표이미지 틀: 네이버 대표이미지 모양. 자동 = 이 PC·계정마다 다른 틀 (자동일 때 " + string.Join(", ", set.Accounts.Select(x => "#" + x.Id + " " + FrameImages.StyleFor(new AccountPlan { Id = x.Id }))) + "). 쿠팡 대표이미지는 그대로.\n" +
                                    "틀 상품: 그 계정에 이미 등록된 상품 하나(배송·반품·A/S·공지 설정을 그대로 복사). 스토어 개수는 1,2 까지, 쿠팡 개수는 1~6 중 쉼표로.\n" +
                                    "#2·#3 키는 api_keys.json 의 naver_commerce_2 / coupang_2 (#3 은 _3) 칸에 넣습니다.\n" +
                                    "이 PC 상품명 번호: " + set.PcStyle + (set.PcStyle == 0 ? " (원래 방식)" : " (다른 PC와 같은 상품이어도 상품명 짜임·순서를 다르게 만듦)")));
