@@ -39,7 +39,8 @@ namespace SalesTool
         //  (rep_1 은 라벨을 "유산균 캡슐" 같은 시작 단어로 바꾼 사진이라 글자 조각이 남음 → 틀에는 쓰지 않음). "기본"이거나 실패하면 원래 rep_n
         public static string ForCoupang(Job job, AccountPlan plan, int n, Action<string> log = null)
         {
-            return Build(job, plan, n, Pipeline.ImagePath(job, "rep", n), new[] { Pipeline.ImagePath(job, "naver", 1), Pipeline.ImagePath(job, "rep", 1) }, "cframe", "쿠팡", log);
+            string plain = Pipeline.ImagePath(job, "naver", n); if (!File.Exists(plain)) plain = Pipeline.ImagePath(job, "rep", n);   // 기본(사진만)도 상표 그대로 사진 (예전 상품만 rep_n)
+            return Build(job, plan, n, plain, new[] { Pipeline.ImagePath(job, "naver", 1), Pipeline.ImagePath(job, "rep", 1) }, "cframe", "쿠팡", log);
         }
 
         static readonly object gate = new object();

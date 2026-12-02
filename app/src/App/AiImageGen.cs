@@ -167,7 +167,7 @@ namespace SalesTool
             plain.WhiteBg = true;
             if (lay.Cropped) { plain.Content = lay.Content; plain.Cropped = true; }
 
-            for (int n = 1; n <= 2; n++)
+            for (int n = 1; n <= 6; n++)
             {
                 using (var bmp = Composer.Render(plain, null, n))
                 {

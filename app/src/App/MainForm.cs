@@ -935,7 +935,6 @@ namespace SalesTool
                 })
             );
             flow.Controls.Add(imgToolbar);
-            flow.Controls.Add(Row(Enumerable.Range(1, 6).Select(n => (Control)Thumb(Pipeline.ImagePath(job, "rep", n))).ToArray()));
             flow.Controls.Add(Row(Enumerable.Range(1, 4).Select(n => (Control)Thumb(Pipeline.ImagePath(job, "extra", n))).ToArray()));
             flow.Controls.Add(Note("네이버 스토어 1개·2개 대표이미지 (상표 그대로, 글자판 없음)"));
             flow.Controls.Add(Row(Enumerable.Range(1, 2).Select(n => (Control)Thumb(Pipeline.NaverImagePath(job, n))).ToArray()));
@@ -944,11 +943,10 @@ namespace SalesTool
                 foreach (var plan in set.Accounts.Where(a => a.Use))
                 {
                     var p = plan;
-                    var cells = new List<Control>();
-                    cells.AddRange(FrameImages.NaverCounts(p).Select(n => (Control)Thumb(() => FrameImages.For(job, p, n), "네이버 " + (n == 1 ? "1개" : "1+1"))));
-                    cells.AddRange(FrameImages.CoupangCounts(job, p).Select(n => (Control)Thumb(() => FrameImages.ForCoupang(job, p, n), "쿠팡 " + n + "개")));
-                    flow.Controls.Add(Note("#" + p.Id + " 계정에 올라갈 대표이미지 (" + FrameImages.StyleFor(p) + ")"));
-                    flow.Controls.Add(Row(cells.ToArray()));
+                    var cp = FrameImages.CoupangCounts(job, p).Select(n => (Control)Thumb(() => FrameImages.ForCoupang(job, p, n), n + "개")).ToArray();
+                    if (cp.Length > 0) { flow.Controls.Add(Note("#" + p.Id + " 쿠팡 대표이미지 (" + FrameImages.StyleFor(p) + ")")); flow.Controls.Add(Row(cp)); }
+                    var nv = FrameImages.NaverCounts(p).Select(n => (Control)Thumb(() => FrameImages.For(job, p, n), n == 1 ? "1개" : "2개 (1+1)")).ToArray();
+                    if (nv.Length > 0) { flow.Controls.Add(Note("#" + p.Id + " 네이버 대표이미지 (" + FrameImages.StyleFor(p) + ")")); flow.Controls.Add(Row(nv)); }
                 }
 
             // 카테고리·고시

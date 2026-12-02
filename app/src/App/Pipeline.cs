@@ -1878,7 +1878,7 @@ namespace SalesTool
                 // 네이버 스토어용: 상표 그대로, 글자판 없이 1개짜리 + 1+1 (naver_1, naver_2). 홍보 띠를 잘라 냈으면 같은 범위만
                 var plain = RepImages.Composer.Plain(photo);
                 if (lay.Cropped) { plain.Content = lay.Content; plain.Cropped = true; }
-                for (int n = 1; n <= 2; n++)
+                for (int n = 1; n <= 6; n++)   // 1·2 = 네이버, 1~6 = 쿠팡 (라벨 글자 바꾼 rep_n 대신)
                     using (var bmp = RepImages.Composer.Render(plain, null, n))
                         bmp.Save(Path.Combine(dir, "naver_" + n + ".jpg"), enc, q);
                 plain.Photo.Dispose();
@@ -2257,14 +2257,14 @@ namespace SalesTool
         // msgood 사진이 다른 상품인 경우(RepMismatch)는 상세 사진이 필요하므로 대표이미지 다시 만들기 때 함께 만들어짐
         public static void EnsureNaverImages(Job job)
         {
-            if (File.Exists(ImagePath(job, "naver", 1)) || job.RepMismatch != null || !File.Exists(ImagePath(job, "rep", 1))) return;
+            if (File.Exists(ImagePath(job, "naver", 6)) || job.RepMismatch != null || !File.Exists(ImagePath(job, "rep", 1))) return;
             string url = string.IsNullOrEmpty(job.MainImageUrl) ? RepImages.Msgood.MainImageUrl(job.Url, out _) : job.MainImageUrl;
             var enc = ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == ImageFormat.Jpeg.Guid);
             var q = new EncoderParameters(1); q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 93L);
             using (var photo = RepImages.Msgood.DownloadImage(url))
             {
                 var plain = RepImages.Composer.Plain(photo);
-                for (int n = 1; n <= 2; n++)
+                for (int n = 1; n <= 6; n++)
                     using (var bmp = RepImages.Composer.Render(plain, null, n))
                         bmp.Save(ImagePath(job, "naver", n), enc, q);
                 plain.Photo.Dispose();
