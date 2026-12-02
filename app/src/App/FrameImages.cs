@@ -41,7 +41,9 @@ namespace SalesTool
             return Build(job, plan, n, Pipeline.ImagePath(job, "rep", n), new[] { Pipeline.ImagePath(job, "rep", 1) }, "cframe", "쿠팡", log);
         }
 
-        static readonly object gate = new object();   // 글꼴·GDI+를 여러 곳(화면·휴대폰·등록)에서 동시에 쓰지 않게
+        static readonly object gate = new object();
+        static readonly DateTime Built = Fn(() => File.GetLastWriteTimeUtc(System.Reflection.Assembly.GetExecutingAssembly().Location));
+        static DateTime Fn(Func<DateTime> f) { try { return f(); } catch { return DateTime.MinValue; } }   // 글꼴·GDI+를 여러 곳(화면·휴대폰·등록)에서 동시에 쓰지 않게
 
         // 틀 이름을 파일 이름에 넣어 두고, 원본 사진이 바뀌지 않았으면 만들어 둔 것을 다시 씀 (화면·휴대폰 미리보기와 등록이 같은 파일)
         static string Build(Job job, AccountPlan plan, int n, string plain, string[] sources, string prefix, string where, Action<string> log)
@@ -55,7 +57,8 @@ namespace SalesTool
                 string path = Path.Combine(Store.JobDir(job.Code), prefix + plan.Id + "_" + Array.IndexOf(Frames.Names, style) + "_" + n + ".jpg");
                 lock (gate)
                 {
-                    if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < File.GetLastWriteTimeUtc(src)) Make(job, style, src, n, path);
+                    var made = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;   // 원본 사진이나 프로그램(틀 모양)이 바뀌었으면 다시 만듦
+                    if (made < File.GetLastWriteTimeUtc(src) || made < Built) Make(job, style, src, n, path);
                 }
                 return path;
             }
