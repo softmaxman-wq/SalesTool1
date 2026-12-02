@@ -258,9 +258,8 @@ async function job(code) {
     const card = (title, g, list) => list.length ? '<div class="card"><div class="name">' + title + '</div><div class="xs" data-g="' + g + '">' + list.map((x, i) =>
       '<figure><img src="' + imgUrl(j, x.k, x.n) + '" onclick="zoom(&quot;' + g + '&quot;,' + i + ')" loading="lazy"><figcaption>' + x.c + '</figcaption></figure>').join('') + '</div></div>' : '';
     h += card('#' + esc(fr.id) + ' 쿠팡 대표이미지 (' + esc(fr.style) + ')', 'c' + esc(fr.id), fr.coupang.map(n => ({ k: 'c' + fr.id, n, c: n + '개' + (n >= 2 ? ' (' + (n - 1) + '+1)' : '') })));
-    h += card('#' + esc(fr.id) + ' 네이버 대표이미지 (' + esc(fr.style) + ')', 'f' + esc(fr.id), fr.naver.map(n => ({ k: 'f' + fr.id, n, c: n === 1 ? '1개' : '2개 (1+1)' })));
   }
-  h += '<div class="card"><div class="name">원본: 네이버 스토어 대표이미지 (상표 그대로)</div>' + (j.naverCount ? grid('naver', 'naver', j.naverCount, n => n === 1 ? '1개' : '2개 (1+1)') : '<p class="sub">아직 없습니다. 등록할 때 만들어집니다.</p>') + '</div>';
+  h += '<div class="card"><div class="name">네이버 스토어 대표이미지 (모든 계정 같음)</div>' + (j.naverCount ? grid('naver', 'naver', j.naverCount, n => n === 1 ? '1개' : '2개 (1+1)') : '<p class="sub">아직 없습니다. 등록할 때 만들어집니다.</p>') + '</div>';
   // 추가이미지 (등록할 때 올라가는 순서대로). 누르면 크게
   h += '<div class="card"><div class="name">추가이미지 ' + (j.extras || 0) + '장</div>' + (j.extras ? '<div class="xs" data-g="extra">' +
     Array.from({ length: j.extras }, (_, i) => '<figure><img src="' + imgUrl(j, 'extra', i + 1) + '" onclick="zoom(&quot;extra&quot;,' + i + ')" loading="lazy"><figcaption>' + (i + 1) + '</figcaption></figure>').join('') + '</div>' : '<p class="sub">아직 없습니다.</p>') + '</div>';

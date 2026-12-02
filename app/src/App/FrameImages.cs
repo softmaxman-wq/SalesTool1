@@ -29,8 +29,13 @@ namespace SalesTool
             return s;
         }
 
-        // 그 계정의 n개짜리 네이버 대표이미지 파일. 틀이 "기본"이거나 만들기에 실패하면 원래 사진(naver_n)
+        // 네이버 스토어 대표이미지: 틀 없이 원래 사진(1개) / 원래 사진 + 1+1 표시(2개) = naver_n. 틀은 쿠팡에만
         public static string For(Job job, AccountPlan plan, int n, Action<string> log = null)
+        {
+            return Pipeline.NaverImagePath(job, n);
+        }
+
+        static string NaverFramed(Job job, AccountPlan plan, int n, Action<string> log = null)
         {
             return Build(job, plan, n, Pipeline.NaverImagePath(job, n), new[] { Pipeline.ImagePath(job, "naver", 1), Pipeline.ImagePath(job, "rep", 1) }, "frame", "네이버", log);
         }

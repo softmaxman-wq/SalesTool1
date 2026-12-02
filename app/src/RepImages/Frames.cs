@@ -180,9 +180,8 @@ namespace RepImages
         static void CenterBand(Graphics g, Bitmap cut, FrameInfo f, Color acc, int count)
         {
             var chips = f.Chips.Take(3).ToList();
-            // 띠는 상품 아래쪽 1/3에 (가운데에 두면 상품 이름 라벨을 가림)
             Product(g, cut, new RectangleF(90, 50, 820, chips.Count > 0 ? 770 : 890), 0, true);
-            float by = chips.Count > 0 ? 585 : 680;
+            float by = chips.Count > 0 ? 360 : 400;   // 띠는 가운데에
             Fill(g, new RectangleF(60, by, 880, 200), Shade(acc, 1.15f));
             var inner = new RectangleF(80, by + 16, 840, 168);
             Fill(g, inner, Shade(acc, 0.55f));
