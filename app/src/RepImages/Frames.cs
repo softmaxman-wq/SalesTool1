@@ -269,8 +269,8 @@ namespace RepImages
         // 장 대표 #2: 오른쪽 위 대각선 리본 + 살짝 기울인 상품 + 아래 형광펜 문구
         static void Ribbon(Graphics g, Bitmap cut, FrameInfo f, Color acc, int count, string qty)
         {
-            using (var b = new SolidBrush(QtyLook == 1 ? acc : Reddish(acc) ? Shade(Gold, 0.95f) : QtyRed)) g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 440) });   // 수량 리본은 눈에 띄게 빨강
-            using (var b = new SolidBrush(Gold))
+            using (var b = new SolidBrush(QtyLook == 2 ? Ink : QtyLook == 1 ? acc : Reddish(acc) ? Shade(Gold, 0.95f) : QtyRed)) g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 440) });   // 수량 리본은 눈에 띄게 빨강
+            using (var b = new SolidBrush(QtyLook == 2 ? Color.White : Gold))
             {
                 g.FillPolygon(b, new[] { new PointF(560, 0), new PointF(582, 0), new PointF(1000, 418), new PointF(1000, 440) });
                 g.FillPolygon(b, new[] { new PointF(738, 0), new PointF(760, 0), new PointF(1000, 240), new PointF(1000, 262) });
@@ -278,7 +278,8 @@ namespace RepImages
             string rib = qty;
             var st = g.Save();
             g.TranslateTransform(835, 175); g.RotateTransform(45);   // 리본 가운데 줄 (y = x - 660)
-            Text(g, rib, square, new RectangleF(-150, -56, 300, 112), QtyLook != 1 && Reddish(acc) ? Color.FromArgb(120, 10, 20) : Color.White, QtyLook != 1 && Reddish(acc) ? Color.White : Color.FromArgb(120, 0, 10), 5);
+            if (QtyLook == 2) Text(g, rib, plainFont, new RectangleF(-150, -56, 300, 112), Color.White, null, 0, StringAlignment.Center, FontStyle.Bold);   // 검은 리본 + 흰 굵은 고딕
+            else Text(g, rib, square, new RectangleF(-150, -56, 300, 112), QtyLook != 1 && Reddish(acc) ? Color.FromArgb(120, 10, 20) : Color.White, QtyLook != 1 && Reddish(acc) ? Color.White : Color.FromArgb(120, 0, 10), 5);
             g.Restore(st);
             Text(g, f.Head, square, new RectangleF(40, 36, 480, 60), acc, null, 0, StringAlignment.Near);
             Product(g, cut, new RectangleF(70, 150, 780, 660), 6, true);
@@ -361,9 +362,22 @@ namespace RepImages
         // 수량 스티커: 눈에 띄게 크게 (빨강 + 흰 테두리 + 그림자, 숫자는 크게 "개"는 작게). 상품이 빨간 계열이면 노랑
         static readonly Color QtyRed = Color.FromArgb(232, 30, 44);
         static bool Reddish(Color c) { float h = c.GetHue(); return c.GetSaturation() > 0.35f && (h < 22 || h > 330); }
-        public static int QtyLook = 0;   // 0 빨강(빨간 상품은 노랑), 1 상품색 + 금색 테
+        public static int QtyFont = 0;   // 흰 원 스티커 글꼴: 0 맑은 고딕 굵게, 1 둥근 글꼴
+        public static int QtyLook = 2;   // 0 빨강(빨간 상품은 노랑), 1 상품색 + 금색 테, 2 흰 원 + 검은 테 + 굵은 검은 글자
         static void QtyBadge(Graphics g, PointF c, float r, int count, Color acc)
         {
+            if (QtyLook == 2)   // 흰 원 + 두꺼운 검은 테 + 굵은 검은 글자 (맑은 고딕 굵게, 덧그리기 없음)
+            {
+                using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(b, c.X - r + 6, c.Y - r + 12, 2 * r + 4, 2 * r + 4);
+                using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, c.X - r - 4, c.Y - r - 4, 2 * r + 8, 2 * r + 8);
+                using (var pen = new Pen(Ink, r * 0.11f)) g.DrawEllipse(pen, c.X - r + r * 0.05f, c.Y - r + r * 0.05f, 2 * r - r * 0.1f, 2 * r - r * 0.1f);
+                string n2 = count.ToString();
+                // 글자: 쿠팡 목록에서 흔히 보는 굵은 고딕 (검은고딕처럼 뭉툭하지 않게, 덧그리기 없이)
+                var qf = QtyFont == 1 ? round : plainFont; var qs = QtyFont == 1 ? FontStyle.Regular : FontStyle.Bold;
+                Text(g, n2, qf, new RectangleF(c.X - r * 0.74f, c.Y - r * 0.6f, r * 0.94f, r * 1.2f), Ink, null, 0, StringAlignment.Far, qs);
+                Text(g, "개", qf, new RectangleF(c.X + r * 0.24f, c.Y - r * 0.08f, r * 0.56f, r * 0.58f), Ink, null, 0, StringAlignment.Near, qs);
+                return;
+            }
             bool red = !Reddish(acc);
             Color fill = red ? QtyRed : Gold, txt = red ? Color.White : Color.FromArgb(120, 10, 20), edge = red ? Color.FromArgb(120, 0, 10) : Color.White;
             if (QtyLook == 1) { fill = Shade(acc, 0.9f); txt = Color.White; edge = Shade(acc, 0.4f); }
