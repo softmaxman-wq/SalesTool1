@@ -24,7 +24,7 @@ namespace SalesTool
         readonly Random rnd = new Random();
 
         // 상품명·키워드 규칙을 바꿀 때마다 올림 → 예전 규칙으로 만든 초안은 켤 때 자동으로 다시 만듦
-        public const int RulesVersion = 57;
+        public const int RulesVersion = 58;
 
         // 네이버 쇼핑을 실제로 열었을 때만 쉼 (저장된 결과를 다시 쓴 경우는 바로 다음으로)
         Task ShopPause() { return shop != null && shop.LastCached ? Task.FromResult(0) : Task.Delay(2000 + rnd.Next(1500)); }
@@ -1060,6 +1060,11 @@ namespace SalesTool
             StoreStyle.Apply(job, ordered.Concat(filler).ToList(), nameOk);
             // 쿠팡 상품명: 쿠팡샵에서 잘 팔린 긴 틀(대상·나이대·영어 이름, 변형 표기 없음)로 늘림
             CoupangStyle.Apply(job, ordered.Concat(filler).ToList(), nameOk);
+            // 장 대표 PC(상품명 번호가 0이 아닌 PC): 영어 상품명 말(Probiotics·Lactobacillus Plantarum·Omega3)을 빼달라는 요청 (v2.2.6)
+            //  대문자 약자(MSM·CLA·EPA·DHA·PS·ZERO)와 rTG 는 성분·표시 이름이라 둠
+            if (Naming.PcStyle != 0)
+                foreach (var k in job.Names.Keys.ToList())
+                    job.Names[k] = string.Join(" ", Regex.Split(job.Names[k] ?? "", @"\s+").Where(w => w.Length > 0 && !Naming.IsEnglishWord(w)));
             job.NameWords = ordered.Concat(filler).Concat(blocked).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             KeywordLedger.Record(job.Code, job.Names.Values.SelectMany(n => Regex.Split(n ?? "", @"\s+")), null);
             if (!string.IsNullOrWhiteSpace(set.SharedFolder))

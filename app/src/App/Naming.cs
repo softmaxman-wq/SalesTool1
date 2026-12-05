@@ -890,6 +890,12 @@ namespace SalesTool
         }
 
         // PC마다 상품명 번호 (설정의 PcStyle). 0 = 원래 방식
+        // 영어 상품명 말인지: 영어 글자 4개 이상이고 소문자가 섞인 말 (Probiotics·Lactobacillus·Omega3·VitaminD). 대문자 약자(MSM·ZERO)와 rTG 는 아님
+        public static bool IsEnglishWord(string w)
+        {
+            if (string.IsNullOrEmpty(w) || Regex.IsMatch(w, "[가-힣]") || Regex.IsMatch(w, "^r?tg$", RegexOptions.IgnoreCase)) return false;
+            return Regex.Matches(w, "[A-Za-z]").Count >= 4 && Regex.IsMatch(w, "[a-z]");
+        }
         public static int PcStyle = 0;
         public static int PcShift { get { return PcStyle > 0 ? 1 + PcStyle % 2 : 0; } }
 
