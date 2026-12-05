@@ -75,6 +75,38 @@ namespace SalesTool
 
         public static bool Applies(Job job) { return Pipeline.ForcedCatPath(job) != null; }
 
+        // 블루오션 검색어 (유산균_블루오션_검색어.xlsx, 배율 4 미만): 상품에 그 근거가 있을 때만 씀 (v2.2.4)
+        //  [근거 정규식(상품명·포장·상세 글자), 네이버에 붙일 말(뒤에 유산균이 따라옴), 쿠팡에 넣을 조합어]
+        //  남자유산균은 안 씀: 상세의 "남성"은 거의 주의 문구(과다 섭취)·시험 대상이라 근거가 안 됨
+        //  쓰지 않음: 유당없는·천억·액상·낙산균·예민한장(락토핏 상표) — 사용자 지시. 열처리는 확인 전까지 안 씀
+        //  아기·어린이·임산부는 상세의 주의 문구("임산부는 상담", "어린이 손이 닿지 않는")에 걸려서 상품명으로만 봄 (Purposes)
+        static readonly string[][] Blue =
+        {
+            new[] { @"노년층|노인분|노인\s*및|어르신|중장년|시니어|실버", "노인", "노인유산균" },   // 추천 대상 문구만 (그래프의 "노년기"는 아님)
+            new[] { "잇몸|치주", "잇몸", "잇몸유산균" },
+            new[] { @"구강\s*(건강|유산균|내|관리)|입\s*냄새|구취", "구강", "구강유산균" },
+            new[] { @"장용성|장\s*까지\s*(살아|생생|안전|도달할)|유산균을\s*장\s*까지|장\s*까지\s*유산균", "장까지가는", "장까지가는유산균" },   // 코팅·장용성 설명 ("프로바이오틱스란? 살아서 장까지 도달" 같은 일반 설명은 아님)
+            new[] { @"피부\s*(면역|건강|상태|보습|과민)", "피부면역", "피부면역유산균" },
+            new[] { @"식물성\s*유산균|식물\s*유래\s*유산균|김치\s*유래", "식물성", "식물성유산균" },   // 김치유래 = 식물성 유산균
+            new[] { @"수면의\s*질|수면\s*건강|숙면", "수면", "수면유산균" },
+            new[] { @"방광\s*건강|요로\s*건강", "방광", "방광유산균" },
+        };
+        static readonly Regex BlueBan = new Regex("유당|천억|액상|낙산|예민한장|열처리");
+
+        // 이 상품에 맞는 블루오션 검색어: (네이버에 붙일 말, 쿠팡 조합어)
+        public static List<Tuple<string, string>> BlueWords(Job job)
+        {
+            var res = new List<Tuple<string, string>>();
+            if (!Applies(job) || PurePre(job)) return res;
+            string all = (job.Name ?? "") + "\n" + (job.RepText ?? "") + "\n" + (job.OcrText ?? "");
+            // 고함량: 보장 균수 100억 이상 (투입 수는 안 셈), 1조 이상이면 1조유산균
+            string b = FrameImages.Billion(job.Name ?? "", job.RepText ?? "", job.OcrText ?? "");
+            int bn; if (b != null && int.TryParse(b.Replace(",", "").Replace("억", ""), out bn) && bn >= 100) res.Add(Tuple.Create(bn >= 10000 ? "1조" : "고함량", bn >= 10000 ? "1조유산균" : "고함량유산균"));
+            foreach (var x in Blue)
+                if (Regex.IsMatch(all, x[0], RegexOptions.IgnoreCase) && !res.Any(r => r.Item1 == x[1])) res.Add(Tuple.Create(x[1], x[2]));
+            return res.Where(r => !BlueBan.IsMatch(r.Item2)).ToList();
+        }
+
         // 혼자 쓰면 뜻이 약한 말 (사전 조합어 대장유산균에서 떼어 낸 대장·소장·대사, 글자 인식이 잘못 읽은 간장)
         public static readonly HashSet<string> Weak = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { "대장", "소장", "대사", "간장", "당", "멀티", "입안", "예민한장", "뇌복합물", "장", "위", "질", "뇌", "먹이" };
@@ -163,6 +195,7 @@ namespace SalesTool
                 if (!bookMods.Any(x => Key(x) == Key(mod))) bookMods.Add(mod);
             }
 
+            var blue = BlueWords(job).Select(t => t.Item1).ToList();
             string seedWord = pre ? "프리바이오틱스" : (Regex.IsMatch(name, "프로바이오틱스") && !Regex.IsMatch(name, "유산균") ? "프로바이오틱스" : "유산균");
             string bifWord = bifido ? "비피더스균" : null;
 
@@ -180,6 +213,8 @@ namespace SalesTool
 
                 // 1) 용도 조합어 (가장 앞) — 없으면 시작 단어
                 if (P.Count > 0) parts.Add(P[0]); else parts.Add(seedWord);
+                // 블루오션 검색어(노인·고함량·잇몸 …): 상품에 근거가 있는 것을 2개까지 (뒤의 "유산균"과 이어져 검색됨, 계정마다 돌림)
+                foreach (var bw in R(blue, rot).Take(2)) if (!parts.Any(x => Key(x) == Key(bw))) parts.Add(bw);
                 // 묶음 수(2박스·2개)는 이름에 넣지 않음 (사용자 요청, v1.7.4)
                 // 사장님 사전 말을 바로 뒤에 4개까지 (계정마다 순서를 돌림)
                 foreach (var bm in R(bookMods.Take(6).ToList(), rot).Where(x => !Key(parts[0]).Contains(Key(x))).Take(4).ToList())   // 앞 조합어에 든 말(혈당유산균의 혈당)은 빼고

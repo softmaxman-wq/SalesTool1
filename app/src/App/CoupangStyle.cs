@@ -132,6 +132,7 @@ namespace SalesTool
                 var parts = new List<string>(head);
                 Action<string> add = w => { if (w == null || parts.Any(x => Key(x) == Key(w)) || inside(parts, w)) return; if ((string.Join(" ", parts) + " " + w).Length > Max) return; parts.Add(w); };
                 if (fromNaver.Count > 0 && ok(fromNaver[0])) add(fromNaver[0]);   // 용도 조합어(다이어트유산균·혈당유산균)는 모든 계정에
+                foreach (var bw in StoreStyle.BlueWords(job)) add(bw.Item2);   // 블루오션 조합어(노인유산균·고함량유산균 …): 상품에 근거가 있는 것은 모든 계정에
                 if (i % 3 == 1) { foreach (var w in pw) add(w); }
                 foreach (var w in e.Take(2)) add(w);
                 foreach (var w in rest) { if (string.Join(" ", parts).Length >= Target - (i % 3 == 1 ? 0 : 20)) break; add(w); }

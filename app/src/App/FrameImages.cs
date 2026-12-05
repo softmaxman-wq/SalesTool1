@@ -90,7 +90,7 @@ namespace SalesTool
 
         // 유산균 억 숫자: "보장·함유·CFU"가 붙은 수만 (가장 많이 나온 것). "500억 투입"은 넣은 수라 안 씀.
         //  보장 수가 안 보이면 상품명의 수 (투입이 아닐 때만). 그래도 없으면 숫자 안 씀
-        static string Billion(string name, string rep, string ocr)
+        internal static string Billion(string name, string rep, string ocr)
         {
             var found = new List<int>();
             foreach (var t in new[] { rep, ocr, name })
