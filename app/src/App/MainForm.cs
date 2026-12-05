@@ -268,6 +268,9 @@ namespace SalesTool
                 keep.Tick += async (s, e) => await msgood.KeepAlive();
                 keep.Start();
                 await naverView.EnsureCoreWebView2Async(env);
+                // 브라우저(WebView2) 프로세스가 죽으면 기록 (쿠팡·네이버 화면을 읽다 꺼지는 원인 찾기)
+                msgoodView.CoreWebView2.ProcessFailed += (s, e) => CrashLog.Log("msgood 브라우저 프로세스 죽음: " + e.ProcessFailedKind + " / " + e.Reason + " / 코드 " + e.ExitCode + " | 하던 일: " + lastStatus);
+                naverView.CoreWebView2.ProcessFailed += (s, e) => CrashLog.Log("네이버·쿠팡 브라우저 프로세스 죽음: " + e.ProcessFailedKind + " / " + e.Reason + " / 코드 " + e.ExitCode + " | 하던 일: " + lastStatus);
                 await msgood.Navigate(MsgoodWeb.Home);
                 naverView.CoreWebView2.Navigate("https://shopping.naver.com/");
                 if (!await msgood.IsLoggedIn() && !await msgood.AutoLogin(Status))
@@ -410,7 +413,7 @@ namespace SalesTool
                         {
                             // 검색량·검색 흐름 조회는 뒤쪽 작업(다른 스레드)에서 진행 상황을 알려 옴 → 목록 화면은 화면 스레드에서만 고침 (다른 스레드에서 고치면 '응답 없음')
                             if (InvokeRequired) { try { BeginInvoke(new Action(() => step(m))); } catch { } return; }
-                            job.Step = m; Status("[" + job.Code + "] " + m); UpdateRow(job);
+                            job.Step = m; Status("[" + job.Code + "] " + m); UpdateRow(job); CrashLog.Beat(job.Code + " " + m);
                             // 보안 확인이 뜨면 휴대폰으로 알림 (10분에 한 번만): 앱 [홈]에서 화면을 보고 바로 풀 수 있음
                             if ((m ?? "").Contains("보안 확인") && (DateTime.Now - lastCaptchaAlert).TotalMinutes >= 10)
                             { lastCaptchaAlert = DateTime.Now; Phone("네이버 보안 확인이 나왔습니다. 앱 [홈]에서 문제를 보고 답을 넣으면 이어서 진행합니다."); }
@@ -2232,6 +2235,7 @@ namespace SalesTool
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            CrashLog.Log("창 닫는 중: " + (e.CloseReason == CloseReason.UserClosing ? "사용자가 닫음" : e.CloseReason == CloseReason.WindowsShutDown ? "윈도우 종료" : e.CloseReason == CloseReason.TaskManagerClosing ? "작업 관리자에서 끝냄" : e.CloseReason.ToString()));
             if (current != null && current.Keywords.Count > 0 && current.Status != "대기" && current.Status != "진행 중") ReadBack(current);
             base.OnFormClosing(e);
         }
@@ -2246,8 +2250,14 @@ namespace SalesTool
             Application.SetCompatibleTextRenderingDefault(false);
             // 화면 오류가 나도 프로그램이 꺼지지 않게: 오류창 대신 error.log에 기록 (창을 만들 수 없는 상황에서도 안전)
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            CrashLog.Start(AutoUpdater.CurrentVersion);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => CrashLog.Log("처리 못 한 오류로 꺼짐" + (e.IsTerminating ? "" : "(안 꺼짐)") + ": " + e.ExceptionObject);
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => { CrashLog.Log("뒤쪽 작업 오류(무시함): " + e.Exception.GetBaseException().Message); e.SetObserved(); };
+            Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => CrashLog.Log("윈도우 로그오프·종료 시작 (" + e.Reason + ")");
+            Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) => CrashLog.Log("전원 상태: " + e.Mode);
             Application.ThreadException += (s, e) =>
             {
+                CrashLog.Log("화면 오류(안 꺼짐): " + e.Exception.GetBaseException().Message);
                 try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "error.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + e.Exception + Environment.NewLine + Environment.NewLine); } catch { }
             };
             // 판매도구는 한 번만 켜지게: 이미 켜져 있으면 (자동 업데이트로 다시 켜지는 중이면 앞 것이 꺼질 때까지 20초 기다림) 기존 창을 앞으로
@@ -2267,7 +2277,8 @@ namespace SalesTool
                 MessageBox.Show("판매도구가 이미 켜져 있습니다. 켜져 있는 창을 쓰세요.\n(창이 안 보이거나 '응답 없음'이면 작업 관리자에서 판매도구를 모두 끝낸 뒤 다시 켜세요.)", "판매도구");
                 return;
             }
-            try { Application.Run(new MainForm()); }
+            try { Application.Run(new MainForm()); CrashLog.CleanExit("창 닫힘"); }
+            catch (Exception ex) { CrashLog.Log("프로그램 오류로 꺼짐: " + ex); throw; }
             finally { try { mutex.ReleaseMutex(); } catch { } }
         }
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);

@@ -24,7 +24,7 @@ namespace SalesTool
 
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "2.2.6";
+        public const string CurrentVersion = "2.2.7";
         static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
         static AutoUpdater()
@@ -321,6 +321,7 @@ if (Test-Path $exeToStart) {
                     UseShellExecute = false
                 };
                 Process.Start(psi);
+                CrashLog.CleanExit("업데이트 적용하려고 다시 켬");
                 Environment.Exit(0);
             }
             catch (Exception ex)
