@@ -123,11 +123,14 @@ namespace SalesTool
             bool pro = core == "유산균";
             string use = job.Health ? FrameRules.Use(name, all, true) : null;   // 일반 식품은 위·다이어트 같은 기능 말을 안 씀 (주원료만)
             string billion = pro ? Billion(name, rep, ocr) : null;
+            // 여성 유산균 (v2.2.8): 포장·상세에 "여성의 질에서 유래", "질 건강", "여성 유산균"이 있으면 띠를 "여성 유산균"으로
+            bool women = pro && use == null && Regex.IsMatch(all, @"여성\s*의?\s*질(?!환)|(?<![가-힣])질\s*(건강|유래|내\s*유익균)|여성\s*(전용\s*)?유산균");
+            if (women) use = "여성";
             string kindNum = null;
-            if (pro)
+            if (pro && !women)
                 foreach (var t in new[] { name, rep })
                 {
-                    var k = Regex.Match(t, @"(\d{1,2})\s*종");
+                    var k = Regex.Match(t, @"(?<!균주\s*)(\d{1,2})\s*종");   // "특허 균주 2종"은 유산균 종류 수가 아님
                     int kn; if (k.Success && int.TryParse(k.Groups[1].Value, out kn) && kn >= 2) { kindNum = kn + "종"; break; }
                 }
             string numHead = null, numSub = null;
