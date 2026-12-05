@@ -24,7 +24,7 @@ namespace SalesTool
         readonly Random rnd = new Random();
 
         // 상품명·키워드 규칙을 바꿀 때마다 올림 → 예전 규칙으로 만든 초안은 켤 때 자동으로 다시 만듦
-        public const int RulesVersion = 56;
+        public const int RulesVersion = 57;
 
         // 네이버 쇼핑을 실제로 열었을 때만 쉼 (저장된 결과를 다시 쓴 경우는 바로 다음으로)
         Task ShopPause() { return shop != null && shop.LastCached ? Task.FromResult(0) : Task.Delay(2000 + rnd.Next(1500)); }
@@ -1737,9 +1737,60 @@ namespace SalesTool
                         .Where(w => personaFits(w) && !otherBrand(w) && riskWhy(w) == null && fitsAll(w))
                         .OrderByDescending(volOf).ToList();
                     refill = refill.Where(hasVol).OrderByDescending(volOf).Concat(broad).ToList();
+                    // ── 저품질 검색어 차단 (v2.2.5): 이 상품을 찾는 말만
+                    //  1) 상품 핵심어(홍화씨유·홍화씨·홍화, 유산균·프로바이오 …)가 든 말은 통과
+                    //  2) 핵심어가 없는 말(스페인·ZERO·신선한·폴리페놀·냉압착)은 네이버 쇼핑 검색 결과의 절반 이상이 이 상품 카테고리일 때만
+                    //     확인 못 한 말은 넣지 않음. 빈 칸을 억지로 채우지 않음 (13개면 13개)
+                    //  #2 샵의 유명인·브랜드 검색어(여에스더 유산균 등)는 원래 규칙대로
+                    var coreTerms = new HashSet<string>(relKeys);
+                    if (coreK.Length >= 2) coreTerms.Add(coreK);
+                    foreach (var rk in relKeys.ToList())
+                    {
+                        string x = rk;
+                        for (int g = 0; g < 3; g++)
+                        {
+                            var m = Regex.Match(x, "^(.{2,}?)(유|오일|씨|즙|환|분말|가루|차|청|엑기스|진액|추출물)$");
+                            if (!m.Success || !Key(job.Name).Contains(m.Groups[1].Value)) break;
+                            x = m.Groups[1].Value; coreTerms.Add(x);
+                        }
+                    }
+                    bool proJob = ForcedCatPath(job) != null;
+                    Func<string, bool> hasCore = t => { string k = Key(t); return coreTerms.Any(c => c.Length >= 2 && k.Contains(c)) || (proJob && (HasCoreTerm(job, t) || Regex.IsMatch(k, "람노|가세리|루테리|플란타|애시도|아시도|카제이|퍼멘텀|살리바|불가리|락티스|롱검|브레브|브레베|비피덤|비피도|써모필|엔테로|장용성"))); };   // 유산균 상품: 균 이름은 확인 없이 통과
+                    var personSet = new HashSet<string>(personWords.Concat(brandProductWords).Select(TagClean.Key));
+                    var catOk = new Dictionary<string, bool>();
+                    foreach (var r in job.Keywords.Concat(job.Related ?? new List<KwRow>()).Concat(job.Concern ?? new List<KwRow>()))
+                        if (!string.IsNullOrWhiteSpace(r.Word) && r.CatChecked && r.CatShare >= 0 && !catOk.ContainsKey(Key(r.Word))) catOk[Key(r.Word)] = r.CatShare >= 0.5 && !r.OtherCategory;
+                    string tleaf = job.CatPath != null ? job.CatPath.Split('>').Last() : null;
+                    var tsegs = job.CatPath != null ? job.CatPath.Split('>') : new string[0];
+                    string tparent = tsegs.Length >= 3 ? string.Join(">", tsegs.Take(tsegs.Length - 1)) : job.CatPath;
+                    if (tparent != null && (tparent.EndsWith(">영양제") || tparent.EndsWith(">건강식품"))) tparent = null;
+                    if (tleaf != null)
+                    {
+                        var needCheck = tags1.Concat(tags3).Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(refill.Where(hasVol).Take(40))
+                            .Where(t => !string.IsNullOrWhiteSpace(t) && !hasCore(t) && !catOk.ContainsKey(Key(t)))
+                            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(volOf).Take(12).ToList();
+                        for (int ci = 0; ci < needCheck.Count; ci++)
+                        {
+                            step("6/6 쿠팡 검색어 카테고리 확인 중... " + (ci + 1) + "/" + needCheck.Count + " (" + needCheck[ci] + ")");
+                            try
+                            {
+                                var p = await shop.Read(needCheck[ci], false, step, () => false, null, true);
+                                var cats = p == null ? new List<string>() : p.Categories.Where(c => c.Length > 0).ToList();
+                                if (cats.Count >= 3) catOk[Key(needCheck[ci])] = cats.Count(c => c.Split('>').Last() == tleaf || (tparent != null && c.StartsWith(tparent + ">"))) / (double)cats.Count >= 0.5;
+                            }
+                            catch (NaverBlocked) { throw; }
+                            catch { }
+                            await ShopPause();
+                        }
+                    }
+                    Func<string, bool> quality = t => { if (hasCore(t) || ownKeys.Contains(TagClean.Key(t))) return true;   // 이 PC 키워드 세팅에 직접 적은 말은 그대로
+                                                        bool ok; return catOk.TryGetValue(Key(t), out ok) && ok; };
+                    var droppedLow = tags1.Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(tags3).Where(t => !quality(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (droppedLow.Count > 0) job.Results.Add("쿠팡 검색어: 이 상품을 찾는 말이 아니라서 뺌 — " + string.Join(", ", droppedLow.Take(15)));
+                    refill = refill.Where(quality).ToList();
                     var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
-                    Func<string, bool> keepSafe = t => hasVol(t) && !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
-                    Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks);
+                    Func<string, bool> keepSafe = t => hasVol(t) && quality(t) && !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
+                    Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks) && (personSet.Contains(TagClean.Key(t)) || quality(t));
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
                     tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
                     tags3 = TagClean.Build(tags3, keepSafe, refill, new HashSet<string>(tags1.Concat(tags2).Select(TagClean.Key)));
