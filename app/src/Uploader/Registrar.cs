@@ -203,6 +203,8 @@ namespace ProductUploader
             var t = coupangTemplate;
 
             // 쿠팡은 이미지 주소를 받아 가므로, 이미지를 네이버 이미지 서버에 올려 공개 주소를 만듦
+            // 쿠팡은 이미지 파일을 직접 받지 않아서 네이버 이미지 서버에 올린 주소를 씀 → 같은 계정의 네이버 커머스 키가 꼭 필요
+            if (naver == null) throw new Exception("쿠팡 대표이미지는 네이버 이미지 서버에 올려서 넘기므로, 이 계정의 네이버 커머스 API 키가 필요합니다 (api_keys.json)");
             log("쿠팡 옵션 이미지 올리는 중...");
             var files = p.CoupangOptions.Select(o => o.ImageFile).Concat(p.ExtraImages).Distinct().ToList();
             var urls = naver.UploadImages(files);
