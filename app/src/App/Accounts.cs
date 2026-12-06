@@ -30,7 +30,9 @@ namespace SalesTool
         public static Registrar Registrar(string id, AppSettings set, bool withTemplates)
         {
             Registrar r;
-            string k = id + (withTemplates ? "T" : "");
+            // 틀 번호를 바꾸면 새로 불러옴 (v2.2.9: 설정 칸은 바로 저장되는데 예전 "틀 없음" 상태를 계속 쓰던 문제)
+            var pl = set.Accounts.FirstOrDefault(a => a.Id == id);
+            string k = id + (withTemplates ? "T|" + (pl == null ? "" : (pl.NaverTemplate ?? "").Trim() + "|" + (pl.CoupangTemplate ?? "").Trim()) : "");
             if (cache.TryGetValue(k, out r)) return r;
             var c = Config(id);
             if (c == null || (!c.HasNaver && !c.HasCoupang)) return null;
@@ -108,7 +110,7 @@ namespace SalesTool
 
                     if (failedOnly && job.Registered_Ids.ContainsKey(key)) continue;
 
-                    if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + ": 네이버 틀 상품이 없습니다 ([설정] 탭)"); continue; }
+                    if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + (reg.HasNaverKey ? ": 네이버 틀 상품이 없습니다 ([설정] 탭 네이버 틀번호)" : ": 네이버 커머스 API 키가 없습니다 (api_keys.json)")); continue; }
                     string name; job.Names.TryGetValue(key, out name);
                     var item = new NaverItem
                     {
@@ -142,7 +144,7 @@ namespace SalesTool
 
                     if (failedOnly && job.Registered_Ids.ContainsKey(key)) continue;
 
-                    if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + ": 쿠팡 틀 상품이 없습니다 ([설정] 탭)"); continue; }
+                    if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (reg.HasCoupangKey ? ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)" : ": 쿠팡 API 키가 없습니다 (api_keys.json)")); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);
                     p.CoupangName = cname;
                     foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], ImageFile = FrameImages.ForCoupang(job, plan, n, log) });

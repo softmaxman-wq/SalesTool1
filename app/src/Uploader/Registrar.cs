@@ -78,6 +78,8 @@ namespace ProductUploader
 
         public bool HasNaverTemplate { get { return naverTemplate != null; } }
         public bool HasCoupangTemplate { get { return coupangTemplate != null; } }
+        public bool HasNaverKey { get { return naver != null; } }
+        public bool HasCoupangKey { get { return coupang != null; } }
         public string NaverTemplateCategory { get { return naverTemplate == null ? null : Convert.ToString(Obj(naverTemplate["originProduct"])["leafCategoryId"]); } }
         public string CoupangTemplateCategory { get { return coupangTemplate == null ? null : Convert.ToString(coupangTemplate["displayCategoryCode"]); } }
 
