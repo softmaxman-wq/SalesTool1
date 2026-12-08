@@ -22,7 +22,7 @@ namespace SalesTool
         {
             string src = Path.GetFileName(path);
             var topics = new Dictionary<string, BookTopic>();
-            int nameN = 0, kwN = 0;
+            int nameN = 0, kwN = 0, orderN = 0;
             foreach (var sheet in ReadSheets(path))
             {
                 string market = sheet.Item1.Contains("쿠팡") || sheet.Item1.ToLowerInvariant().Contains("coupang") ? "c" : "n";
@@ -48,7 +48,13 @@ namespace SalesTool
                     BookTopic t;
                     if (!topics.TryGetValue(key, out t)) { t = new BookTopic { m = Mark, mk = market, cat = src }; if (code != "") t.codes.Add(code); topics[key] = t; }
                     string name = get("^상품명|판매.*상품명|팔린.*상품명");
-                    if (name.Length >= 4 && !t.names.Contains(name)) { t.names.Add(name); nameN++; }
+                    if (name.Length >= 4)
+                    {
+                        if (!t.names.Contains(name)) { t.names.Add(name); nameN++; }
+                        // 주문수가 있으면 많이 팔린 상품명일수록 단어 점수를 크게
+                        long on = num("주문수|판매수|판매량|판매건수");
+                        if (on > 0) { if (t.nameOrders == null) t.nameOrders = new Dictionary<string, int>(); int prev; t.nameOrders.TryGetValue(name, out prev); t.nameOrders[name] = prev + (int)on; orderN += (int)on; }
+                    }
                     foreach (var w in Regex.Split(get("검색어|키워드"), @"\s*[,/|]\s*").Select(x => x.Trim()).Where(x => x.Length >= 2))
                     {
                         if (t.kws.Any(k => k.w == w)) continue;
@@ -65,7 +71,7 @@ namespace SalesTool
             book.topics.AddRange(topics.Values.Where(x => x.kws.Count > 0 || x.names.Count > 0));
             if (string.IsNullOrEmpty(book.source)) book.source = src;
             Store.Save(KeywordBook.PathOf, book);
-            return src + ": 팔린 상품명 " + nameN + "개, 팔린 검색어 " + kwN + "개를 이 PC 학습 자료에 넣었습니다 (상품 묶음 " + topics.Count + "개).";
+            return src + ": 팔린 상품명 " + nameN + "개, 팔린 검색어 " + kwN + "개를 이 PC 학습 자료에 넣었습니다 (상품 묶음 " + topics.Count + "개" + (orderN > 0 ? ", 주문 " + orderN + "건만큼 무게를 줌" : "") + ").";
         }
 
         // 넣은 판매 자료의 상품명 단어 → 나온 횟수 (상품명 단어 순서에 반영)
@@ -80,8 +86,11 @@ namespace SalesTool
                     words = new Dictionary<string, int>();
                     foreach (var tp in KeywordBook.Data.topics.Where(x => x.m == Mark))
                         foreach (var n in tp.names ?? new List<string>())
+                        {
+                            int wgt; if (tp.nameOrders == null || !tp.nameOrders.TryGetValue(n, out wgt) || wgt < 1) wgt = 1;   // 주문수만큼 (없으면 1)
                             foreach (var x in Regex.Split(n, @"\s+").Select(s => s.Trim().ToLowerInvariant()).Where(s => s.Length >= 2 && !Regex.IsMatch(s, "^[0-9]")).Distinct())
-                            { int c; words.TryGetValue(x, out c); words[x] = c + 1; }
+                            { int c; words.TryGetValue(x, out c); words[x] = c + wgt; }
+                        }
                     wordsAt = t;
                 }
                 int r; return words.TryGetValue((w ?? "").ToLowerInvariant(), out r) ? r : 0;

@@ -14,7 +14,7 @@ namespace SalesTool
     //  사전 파일은 깃허브·업데이트 파일에 안 들어감 (PC마다 그 사장님 자료). 다른 사장님 PC에 복사하지 말 것 — 각자 [내 판매 자료 넣기]로 자기 엑셀을 넣음
     //  - 광고 분류: 쿠팡 광고로 실제 주문이 난 검색어(o = 주문수). 검증된 말이라 맨 앞. 광고브랜드(경쟁 브랜드 검색어)는 광고 입찰용으로만 두고 상품명에는 안 씀
     public class BookKw { public string w; public long v; public long t = -1; public string c; public int o; }
-    public class BookTopic { public string m; public string mk; public List<string> codes = new List<string>(); public string cat; public List<BookKw> kws = new List<BookKw>(); public List<string> names = new List<string>(); }
+    public class BookTopic { public string m; public string mk; public List<string> codes = new List<string>(); public string cat; public List<BookKw> kws = new List<BookKw>(); public List<string> names = new List<string>(); public Dictionary<string, int> nameOrders; }  // nameOrders: 판매 자료의 상품명 → 주문수
     public class BookData { public string source; public List<BookTopic> topics = new List<BookTopic>(); }
 
     public static class KeywordBook
