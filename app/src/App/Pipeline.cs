@@ -1839,6 +1839,14 @@ namespace SalesTool
             job.DraftTags = new List<string>(job.CoupangTags);
         }
 
+        // 정상가 (v2.3.1): 1개 판매가 × 개수, 10원 단위 올림. 판매가보다 낮으면 판매가 (할인 없음)
+        public static long NormalPrice(Job job, int n)
+        {
+            if (job.Prices == null || job.Prices.Length <= n || job.Prices[n] <= 0) return 0;
+            long normal = job.Prices[1] > 0 ? (job.Prices[1] * n + 9) / 10 * 10 : 0;
+            return Math.Max(normal, job.Prices[n]);
+        }
+
         public static void MakePrices(Job job, AppSettings set)
         {
             if (job.Wholesale <= 0) { for (int n = 1; n <= 6; n++) { job.Prices[n] = 0; job.FormulaPrices[n] = 0; } return; }   // 도매가 없음: 로그인 후 계산

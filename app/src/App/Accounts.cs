@@ -114,7 +114,7 @@ namespace SalesTool
                     string name; job.Names.TryGetValue(key, out name);
                     var item = new NaverItem
                     {
-                        Name = name, ImageFile = FrameImages.For(job, plan, n, log), Price = job.Prices[n],
+                        Name = name, ImageFile = FrameImages.For(job, plan, n, log), Price = job.Prices[n], Normal = Pipeline.NormalPrice(job, n),
                         SellerCode = n == 1 ? job.Code : job.Code + "x" + n, Amount = n == 1 ? job.Volume : Double(job.Volume), Packs = n
                     };
                     item.ExtraImages.AddRange(extras);
@@ -147,7 +147,7 @@ namespace SalesTool
                     if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (reg.HasCoupangKey ? ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)" : ": 쿠팡 API 키가 없습니다 (api_keys.json)")); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);
                     p.CoupangName = cname;
-                    foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], ImageFile = FrameImages.ForCoupang(job, plan, n, log) });
+                    foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], Normal = Pipeline.NormalPrice(job, n), ImageFile = FrameImages.ForCoupang(job, plan, n, log) });
                     any = true;
                     try
                     {

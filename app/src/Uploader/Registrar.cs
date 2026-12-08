@@ -12,7 +12,8 @@ namespace ProductUploader
     public class CoupangOption
     {
         public int Count;        // 1~6개
-        public long Price;
+        public long Price;       // 판매가 (할인된 값)
+        public long Normal;      // 정상가 (1개 가격 × 개수). 0이면 Price 와 같음 (v2.3.1)
         public string ImageFile; // 이 옵션의 대표이미지
     }
 
@@ -20,7 +21,8 @@ namespace ProductUploader
     {
         public string Name;
         public string ImageFile;
-        public long Price;
+        public long Price;       // 판매가 (할인된 값)
+        public long Normal;      // 정상가 (1개 가격 × 개수). 0이면 Price 와 같음 → 차액은 즉시할인 (v2.3.1)
         public string SellerCode;
         public string Amount;    // 고시정보 용량 (예: 60정 / 120정)
         public int Packs = 1;    // 1개 / 2개 상품 (제품용량 = 1개월분 / 2개월분 계산)
@@ -94,7 +96,9 @@ namespace ProductUploader
             var origin = Obj(Clone(naverTemplate["originProduct"]));
             origin["name"] = item.Name;
             origin["statusType"] = "SALE";
-            origin["salePrice"] = item.Price;
+            // 정상가로 올리고 차액은 즉시할인 (2개짜리: 1개 가격 × 2 → 할인가)
+            long naverNormal = Math.Max(item.Normal, item.Price);
+            origin["salePrice"] = naverNormal;
             origin["stockQuantity"] = p.Stock;
             origin["detailContent"] = NaverDetail(p.DetailHtml, log);
             origin["images"] = new Dictionary<string, object> { { "representativeImage", new Dictionary<string, object> { { "url", imageUrl } } } };
@@ -105,6 +109,13 @@ namespace ProductUploader
             var benefit = Obj(Obj(naverTemplate["originProduct"]).ContainsKey("customerBenefit") ? Obj(naverTemplate["originProduct"])["customerBenefit"] : null);
             if (benefit != null && benefit.ContainsKey("reviewPointPolicy"))
                 origin["customerBenefit"] = new Dictionary<string, object> { { "reviewPointPolicy", Clone(benefit["reviewPointPolicy"]) } };
+            if (naverNormal > item.Price)
+            {
+                if (!origin.ContainsKey("customerBenefit") || origin["customerBenefit"] == null) origin["customerBenefit"] = new Dictionary<string, object>();
+                Obj(origin["customerBenefit"])["immediateDiscountPolicy"] = new Dictionary<string, object> {
+                    { "discountMethod", new Dictionary<string, object> { { "value", naverNormal - item.Price }, { "unitType", "WON" } } } };
+                log("네이버 가격: 정상가 " + naverNormal.ToString("#,0") + "원 - 즉시할인 " + (naverNormal - item.Price).ToString("#,0") + "원 = " + item.Price.ToString("#,0") + "원");
+            }
 
             var attr = Obj(origin["detailAttribute"]);
             attr.Remove("productAttributes"); // 틀 상품의 속성값은 쓰지 않고, 상세 이미지에서 읽은 정보로 다시 채움
@@ -250,7 +261,7 @@ namespace ProductUploader
                 item["outboundShippingTimeDay"] = 1;
                 item["sameDayShipping"] = new Dictionary<string, object> { { "active", true }, { "cutOffTimeHour", 12 }, { "cutOffTimeMinute", 0 }, { "cutOffTimeZone", "KR" } };
                 item["itemName"] = (string.IsNullOrWhiteSpace(p.Volume) ? "" : p.Volume.Trim() + " ") + o.Count + "개";
-                item["originalPrice"] = o.Price;
+                item["originalPrice"] = Math.Max(o.Normal, o.Price);   // 정상가 (할인 전), 판매가는 할인된 값
                 item["salePrice"] = o.Price;
                 item["maximumBuyCount"] = p.Stock;
                 item["barcode"] = "";

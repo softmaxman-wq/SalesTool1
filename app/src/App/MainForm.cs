@@ -846,6 +846,8 @@ namespace SalesTool
                 pr.Add(Lbl(n + "개", 34)); pr.Add(priceBoxes[n]);
             }
             flow.Controls.Add(Row(pr.ToArray()));
+            if (job.Prices[1] > 0)
+                flow.Controls.Add(Note("등록할 때: 정상가 = 1개 가격 × 개수, 위 가격과의 차액은 네이버 즉시할인·쿠팡 할인가로 표시 (예: 2개 정상가 " + Won(Pipeline.NormalPrice(job, 2)) + " → " + Won(job.Prices[2]) + ")"));
             if (Enumerable.Range(1, 6).Any(n => job.Prices[n] != job.FormulaPrices[n])) flow.Controls.Add(Note("빨간 숫자 = 식 가격(" + string.Join(", ", Enumerable.Range(1, 6).Select(n => Won(job.FormulaPrices[n]))) + ")이 하한선보다 낮아 하한선 × 개수로 올림"));
 
             // 이미지
