@@ -42,6 +42,7 @@ namespace ProductUploader
         public string NaverCategory, CoupangCategory; // 비우면 틀 상품 카테고리
         public bool Test;        // true: 네이버 판매중지(전시중지), 쿠팡 승인요청 안 함
         public bool CoupangApprove;
+        public bool NaverSell;   // false: 네이버 등록 직후 판매중지로 바꿔 둠 (임시 보관, 스마트스토어에서 판매중으로 바꾸면 판매 시작)
         public ProductFacts Facts; // 상세 이미지에서 읽은 정보 (없으면 상품속성·검색필터 비움)
         public List<string> SearchTags = new List<string>();  // 쿠팡 검색어 (최대 20개, 각 20자 이내)
         public List<string> ExtraImages = new List<string>(); // 쿠팡 옵션마다 대표이미지 뒤에 붙일 추가이미지
@@ -156,7 +157,26 @@ namespace ProductUploader
 
             log("네이버 상품 등록 중... (" + item.Name + ")");
             var res = Obj(json.DeserializeObject(naver.Post("/v2/products", json.Serialize(body))));
-            return "원상품번호 " + res["originProductNo"] + " / 스마트스토어 상품번호 " + res["smartstoreChannelProductNo"];
+            string done = "원상품번호 " + res["originProductNo"] + " / 스마트스토어 상품번호 " + res["smartstoreChannelProductNo"];
+            if (p.NaverSell) return done;
+            // 네이버 API에는 임시저장이 없어서, 등록하자마자 판매중지로 바꿔 둠 (손님이 살 수 없음)
+            string originNo = Convert.ToString(res["originProductNo"]);
+            for (int t = 0; ; t++)
+            {
+                try
+                {
+                    var cur = Obj(json.DeserializeObject(naver.Get("/v2/products/origin-products/" + originNo)));
+                    Obj(cur["originProduct"])["statusType"] = "SUSPENSION";
+                    naver.Put("/v2/products/origin-products/" + originNo, json.Serialize(cur));
+                    log("네이버: 판매중지로 보관함 (" + originNo + ")");
+                    return done + " (판매중지로 보관 - 스마트스토어에서 판매중으로 바꾸면 판매 시작)";
+                }
+                catch (Exception ex)
+                {
+                    if (t >= 2) return done + " (⚠ 판매중지로 못 바꿈 - 지금 판매중이에요, 스마트스토어에서 직접 바꿔 주세요: " + ex.Message + ")";
+                    System.Threading.Thread.Sleep(3000);
+                }
+            }
         }
 
         const string SeeDetail = "상품상세참조";

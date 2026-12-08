@@ -972,7 +972,7 @@ namespace SalesTool
             retryButton.Visible = job.Status == "일부 실패" || (job.Results.Any(r => r.StartsWith("✖")) && job.Results.Any(r => r.StartsWith("✔")));
             retryButton.Click += async (s, e) => await RegisterJob(job, retryButton, true);
 
-            var mode = "네이버 전시중" + " · " + (set.CoupangApprove ? "쿠팡 승인요청까지" : "쿠팡 임시저장") + "  ([설정] 탭에서 바꿈)";
+            var mode = (set.NaverSell ? "네이버 판매중" : "네이버 판매중지로 보관") + " · " + (set.CoupangApprove ? "쿠팡 승인요청까지" : "쿠팡 임시저장") + "  ([설정] 탭에서 바꿈)";
             flow.Controls.Add(Row(regButton, retryButton, Note(mode)));
 
             // 등록 결과 분리 표시 (성공 / 실패)
@@ -1079,7 +1079,7 @@ namespace SalesTool
             var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
             string prompt = failedOnly
                 ? "[" + job.Code + "] 실패했던 계정/항목만 다시 등록을 시도합니다.\n진행할까요?"
-                : "[" + job.Code + "] 를 " + string.Join(", ", accs) + " 계정에 등록합니다.\n" + "네이버는 전시중으로 올라갑니다." +
+                : "[" + job.Code + "] 를 " + string.Join(", ", accs) + " 계정에 등록합니다.\n" + (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다 (스마트스토어에서 판매중으로 바꾸면 판매 시작).") +
                   "\n" + (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.") + "\n\n진행할까요?";
             if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -1189,7 +1189,7 @@ namespace SalesTool
             var tagMin = new TextBox { Width = 60, Text = set.TagMinVolume.ToString() };
             var reuseN = new TextBox { Width = 40, Text = set.MaxReuse.ToString() };
             var reuseT = new TextBox { Width = 70, Text = set.ReuseMaxTotal.ToString() };
-            var paused = new CheckBox { Text = "네이버는 항상 전시중으로 등록합니다", Checked = false, Enabled = false, AutoSize = true };
+            var paused = new CheckBox { Text = "네이버는 판매중으로 바로 등록 (끄면 판매중지로 보관)", Checked = set.NaverSell, AutoSize = true };
             var approve = new CheckBox { Text = "쿠팡은 승인요청까지 (끄면 임시저장)", Checked = set.CoupangApprove, AutoSize = true };
             flow.Controls.Add(Row(Lbl("소형키워드 기준: 상품총수량 <", 190), ratio, Lbl("× 월간검색량", 90), Lbl("정상가 배수", 80), normal, Lbl("재고", 40), stock, Lbl("하루 최대", 70), daily));
             flow.Controls.Add(Row(Lbl("쿠팡 검색어: 월간검색량", 150), tagMin, Lbl("이상인 브랜드·위험 단어·상품에 없는 말만 넣음", 300)));
@@ -1239,6 +1239,7 @@ namespace SalesTool
                     if (int.TryParse(reuseN.Text, out i) && i >= 1) set.MaxReuse = i;
                     if (long.TryParse(reuseT.Text, out lv) && lv >= 0) set.ReuseMaxTotal = lv;
                     set.CoupangApprove = approve.Checked;
+                    set.NaverSell = paused.Checked;
                     Store.Save(Store.SettingsPath, set);
                     Accounts.Reset();
                     BuildSettingsTab(); RefreshList();
@@ -1534,7 +1535,7 @@ namespace SalesTool
                         repCount = Enumerable.Range(1, 6).Count(n => File.Exists(Pipeline.ImagePath(j, "rep", n))),
                         naverCount = Enumerable.Range(1, 2).Count(n => File.Exists(Pipeline.ImagePath(j, "naver", n))),
                         frames = File.Exists(Pipeline.ImagePath(j, "rep", 1)) ? set.Accounts.Where(a => a.Use).Select(a => new { id = a.Id, style = FrameImages.StyleFor(a), naver = FrameImages.NaverCounts(a), coupang = FrameImages.CoupangCounts(j, a) }).ToList<object>() : new List<object>(),
-                        imgVer = new[] { "rep", "naver", "extra" }.Select(k => Pipeline.ImagePath(j, k, 1)).Where(File.Exists).Select(f => File.GetLastWriteTime(f).Ticks).DefaultIfEmpty(0).Max(), registerNote = accs + " (" + "네이버 전시중" + " · " + (set.CoupangApprove ? "쿠팡 승인요청" : "쿠팡 임시저장") + "으로)" });
+                        imgVer = new[] { "rep", "naver", "extra" }.Select(k => Pipeline.ImagePath(j, k, 1)).Where(File.Exists).Select(f => File.GetLastWriteTime(f).Ticks).DefaultIfEmpty(0).Max(), registerNote = accs + " (" + (set.NaverSell ? "네이버 판매중" : "네이버 판매중지 보관") + " · " + (set.CoupangApprove ? "쿠팡 승인요청" : "쿠팡 임시저장") + "으로)" });
                 }
                 case "/api/image":
                 {

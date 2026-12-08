@@ -91,7 +91,7 @@ namespace SalesTool
                 {
                     Code = job.Code, Brand = job.Brand ?? "", DetailHtml = job.DetailHtml, Volume = job.Volume, SourceName = job.Name,
                     NaverCategory = job.NaverCat, CoupangCategory = job.CoupangCat, Test = set.NaverPaused,
-                    CoupangApprove = set.CoupangApprove, Facts = facts, HealthFunctional = job.Health, Stock = set.Stock,
+                    CoupangApprove = set.CoupangApprove, NaverSell = set.NaverSell, Facts = facts, HealthFunctional = job.Health, Stock = set.Stock,
                 };
                 p.ExtraImages.AddRange(extras);
                 // 각 쿠팡 샵 계정(a = "1", "2", "3")에 맞춰 맞춤형 검색어 20개 선정

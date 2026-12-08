@@ -126,6 +126,7 @@ namespace SalesTool
         public int DailyLimit = 9999;   // 화면에 보여 주는 하루 개수 기준 (넣은 상품번호를 자르지 않음)
         public bool NaverPaused = false;    // (안 씀) 네이버는 항상 전시중으로 등록
         public bool CoupangApprove = false; // 쿠팡: 승인요청까지 (아니면 임시저장)
+        public bool NaverSell = false;      // 네이버: 판매중으로 바로 (아니면 등록 직후 판매중지로 보관)
         public double NormalRate = 1.6;
         public int MaxReuse = 3;            // 다른 상품과 겹쳐 써도 되는 키워드: 최대 몇 개 상품까지 (상품명·쿠팡 검색어)
         public long ReuseMaxTotal = 3000;   //  …그리고 상품총수량이 이보다 적고 배율 조건에 맞는 말만 (1페이지에 오를 만한 말)
