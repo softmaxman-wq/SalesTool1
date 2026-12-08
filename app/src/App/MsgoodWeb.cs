@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -266,14 +266,20 @@ namespace SalesTool
             if (c == null || !c.HasSeller || view.CoreWebView2 == null) return false;
             if (log != null) log("msgood4u 셀러로그인 (" + c.SellerId + ") 중...");
             // 남아 있는 로그인(다른 계정일 수 있음)을 먼저 지우고, 빈 로그인 화면에서만 입력한다
-            await ClearMsgoodLogin();
-            await Navigate(Home + "_admin/html/seller_login.php");
+            // 다른 계정으로 로그인돼 있던 직후에는 로그인 화면이 바로 안 열릴 때가 있어 최대 3번 (빈 화면을 거쳐 다시 엶)
             bool form = false;
-            for (int i = 0; i < 20 && !form; i++)
+            for (int t = 0; t < 3 && !form; t++)
             {
-                await Task.Delay(500);
-                var f = await Eval("({ ok: !!document.loginFormSeller && !!document.getElementById('seller_id') })");
-                form = f != null && Convert.ToBoolean(f["ok"]);
+                await ClearMsgoodLogin();
+                if (t > 0) { await Navigate("about:blank"); await Task.Delay(1000); await ClearMsgoodLogin(); }
+                await Navigate(Home + "_admin/html/seller_login.php");
+                for (int i = 0; i < 20 && !form; i++)
+                {
+                    await Task.Delay(500);
+                    var f = await Eval("({ ok: !!document.loginFormSeller && !!document.getElementById('seller_id') })");
+                    form = f != null && Convert.ToBoolean(f["ok"]);
+                }
+                if (!form && log != null) log("msgood4u 셀러로그인 화면이 안 열림 (" + (t + 1) + "번째, 주소: " + Url + ")" + (t < 2 ? " → 다시 엶" : ""));
             }
             if (!form)
             {
