@@ -41,7 +41,7 @@ namespace SalesTool
         static readonly (TimeSpan At, string Name, bool Track)[] OrderSlots = {
             (new TimeSpan(9, 25, 0), "1차 발주", false), (new TimeSpan(10, 55, 0), "2차 발주", false),
             (new TimeSpan(13, 55, 0), "3차 발주", false), (new TimeSpan(19, 0, 0), "송장 입력", true) };
-        public const string OrderScheduleText = "평일 1차 09:25 · 2차 10:55 · 3차 13:55 발주 · 송장 19:00 · 적립금 부족 알림: 적립(09:15·10:30·11:30·13:30) 10분 전";
+        public const string OrderScheduleText = "평일 1차 09:25 · 2차 10:55 · 3차 13:55 발주 · 송장 19:00 · 적립금 부족 알림: 적립(09:15·10:30·11:30·13:30) 10분 전 · 매일 08:50 점검 알림";
         readonly System.Windows.Forms.Timer orderTimer = new System.Windows.Forms.Timer { Interval = 30 * 1000 };
         readonly HashSet<string> slotsDone = new HashSet<string>();   // "날짜 시각" (오늘 이미 한 차수)
         // msgood 적립금 적립 시각(1차 09:15 · 2차 10:30 · 3차 11:30 · 4차 13:30). 10분 전에 대기 주문을 미리보기로 올려 보고
@@ -51,6 +51,14 @@ namespace SalesTool
 
         // 다음 발주 차수 이름과 시각 (알림 문구용)
         static bool Weekend(DateTime d) { return d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday; }   // msgood 은 주말 발주 안 받음
+
+        // 발주(-15분~+25분)·적립금 확인(-20분~적립 시각) 근처인지
+        static bool NearOrderSlot(DateTime now)
+        {
+            var t = now.TimeOfDay;
+            if (OrderSlots.Any(s => t >= s.At - TimeSpan.FromMinutes(15) && t < s.At + TimeSpan.FromMinutes(25))) return true;
+            return CreditSlots.Any(c => t >= c.At - TimeSpan.FromMinutes(20) && t < c.At + TimeSpan.FromMinutes(5));
+        }
 
         static string NextOrderSlot()
         {
@@ -198,8 +206,14 @@ namespace SalesTool
             // 30초마다 시각을 보고, 그 시각부터 20분 안이면 실행 (PC가 조금 늦게 켜져도). 같은 차수는 하루 한 번
             orderTimer.Tick += async (s, e) =>
             {
-                if (!set.AutoOrder) return;
                 var now = DateTime.Now;
+                // 매일 점검 알림: 08:50 이후 하루 한 번 (발주·적립금 확인 시각 근처는 피함)
+                if (set.DailyCheckDate != now.ToString("yyyy-MM-dd") && now.TimeOfDay >= new TimeSpan(8, 50, 0) && !orderBusy && !NearOrderSlot(now))
+                {
+                    set.DailyCheckDate = now.ToString("yyyy-MM-dd"); Store.Save(Store.SettingsPath, set);
+                    await DailyCheck();
+                }
+                if (!set.AutoOrder) return;
                 if (Weekend(now)) return;   // 주말: 발주·송장 모두 쉼 (월요일 1차에 모아서)
                 foreach (var slot in OrderSlots)
                 {
@@ -1763,6 +1777,8 @@ namespace SalesTool
                 }
                 case "/api/stockapply":
                     await StockRun(true); return J(new { message = "품절 연동을 반영했습니다" });
+                case "/api/dailycheck":
+                    return J(new { message = await DailyCheck() });
                 case "/api/autoorder":
                     set.AutoOrder = arg("on").ToLowerInvariant() == "true"; Store.Save(Store.SettingsPath, set);
                     StockLog(set.AutoOrder ? "자동 발주를 켰습니다 (휴대폰)." : "자동 발주를 껐습니다 (휴대폰).");
@@ -1838,6 +1854,7 @@ namespace SalesTool
                 foreach (var p in problems) StockLog("※ " + p);
                 foreach (var o in orders.Where(o => o.Problem != null)) StockLog("※ 발주 못 함: " + o);
                 var good = orders.Where(o => o.Problem == null).Take(100).ToList();
+                { var rc = OrderSync.LoadRecord(); rc.LastCheck = DateTime.Now.ToString("MM-dd HH:mm") + (auto ? " 자동" : " 수동") + " · 새 주문 " + good.Count + "건" + (problems.Count > 0 ? " · 문제 " + problems.Count + "건" : ""); OrderSync.SaveRecord(rc); }
                 if (good.Count == 0) { StockLog("새로 발주할 주문이 없습니다."); return; }
                 foreach (var o in good) StockLog("  · " + o);
 
@@ -1935,6 +1952,61 @@ namespace SalesTool
             }
             catch (Exception ex) { StockLog("적립금 확인 오류: " + ex.Message); }
             finally { orderBusy = false; }
+        }
+
+        // ── 매일 점검: 자동 발주가 제대로 도는지 휴대폰으로 알림 (msgood 에는 시험 주문을 미리보기로만 올리고 지움, 발주 안 함)
+        async Task<string> DailyCheck()
+        {
+            if (orderBusy) return "발주 작업 중이라 점검을 못 했습니다. 잠시 뒤 다시 해 주세요.";
+            orderBusy = true;
+            var L = new List<string>();
+            bool warn = false;
+            try
+            {
+                var now = DateTime.Now;
+                L.Add("📋 판매도구 점검 " + now.ToString("MM-dd HH:mm") + " (" + Environment.MachineName + " · v" + AutoUpdater.CurrentVersion + ")");
+                if (!set.AutoOrder) { L.Add("⚠ 자동 발주가 꺼져 있어요"); warn = true; }
+                else L.Add("자동 발주 켜짐 · 다음 " + NextOrderSlot());
+                var rec = OrderSync.LoadRecord();
+                string yd = now.AddDays(-1).ToString("yyyy-MM-dd"), td = now.ToString("yyyy-MM-dd");
+                int yOrd = rec.Done.Values.Count(d => (d.OrderedAt ?? "").StartsWith(yd)), tOrd = rec.Done.Values.Count(d => (d.OrderedAt ?? "").StartsWith(td));
+                int yTr = rec.Done.Values.Count(d => (d.TrackedAt ?? "").StartsWith(yd));
+                int noTr = rec.Done.Values.Count(d => string.IsNullOrEmpty(d.Tracking) && string.CompareOrdinal(d.OrderedAt ?? "", now.AddDays(-3).ToString("yyyy-MM-dd")) < 0 && string.CompareOrdinal(d.OrderedAt ?? "", now.AddDays(-14).ToString("yyyy-MM-dd")) >= 0);
+                L.Add("발주: 어제 " + yOrd + "건 · 오늘 " + tOrd + "건 · 어제 송장 입력 " + yTr + "건 (누적 발주 " + rec.Done.Count + "건)");
+                if (noTr > 0) { L.Add("⚠ 발주하고 3일 넘게 송장이 없는 주문 " + noTr + "건"); warn = true; }
+                if (rec.Pending.Count > 0) { L.Add("⚠ 발주 결과 확인 필요 " + rec.Pending.Count + "건 (msgood 주문내역에서 확인)"); warn = true; }
+                L.Add("마지막 주문 확인: " + (rec.LastCheck ?? "아직 없음"));
+                if (rec.LastShortage != null) L.Add("마지막 적립금 부족: " + rec.LastShortage);
+
+                var problems = new List<string>();
+                var orders = await Task.Run(() => OrderSync.FetchNew(set, m => { }, problems));
+                var good = orders.Where(o => o.Problem == null).ToList();
+                L.Add("지금 발주 대기 주문: " + good.Count + "건");
+                foreach (var o in orders.Where(o => o.Problem != null).Take(5)) { L.Add("⚠ 발주 못 하는 주문: " + o.Market + " #" + o.Account + " " + o.OrderId + " (" + o.Problem + ")"); warn = true; }
+                foreach (var p in problems.Take(5)) { L.Add("⚠ 스토어 주문 조회 문제: " + p); warn = true; }
+
+                foreach (var a in set.Accounts.Where(x => x.Use).Select(x => x.Id).Distinct())
+                {
+                    var cred = MsgoodCred.Load(a);
+                    if (cred == null || !cred.HasSeller) { L.Add("⚠ msgood #" + a + ": 셀러 로그인 정보 없음 ([설정] 탭에서 msgood 로그인)"); warn = true; continue; }
+                    var test = new List<StoreOrder> { new StoreOrder { Market = "시험", Account = a, OrderId = "CHECK" + now.ToString("MMdd"), Code = "22266", Qty = 1, Receiver = "시험", Zip = "13494",
+                        Addr = "경기 성남시 분당구 판교역로 235 (삼평동, 에이치스퀘어 엔동)", Tel1 = "010-0000-0000", Memo = "점검 (발주 안 함)" } };
+                    MsgoodWeb.BulkResult res;
+                    try { res = await msgood.BulkOrder(OrderSync.BuildExcel(test), false, StockLog, cred); }
+                    catch (Exception ex) { L.Add("⚠ msgood #" + a + ": 점검 오류 " + ex.Message); warn = true; continue; }
+                    long need = good.Where(o => (string.IsNullOrEmpty(o.Account) ? "1" : o.Account) == a).Count();
+                    if (res.Balance >= 0)
+                        L.Add("msgood #" + a + ": 로그인·대량발주 미리보기 정상 · 적립금 " + res.Balance.ToString("#,0") + "원" + (need > 0 ? " (대기 주문 " + need + "건)" : ""));
+                    else { L.Add("⚠ msgood #" + a + ": " + res.Message); warn = true; }
+                }
+                L.Add(warn ? "→ ⚠ 표시를 확인해 주세요" : "→ 이상 없음 ✔");
+            }
+            catch (Exception ex) { L.Add("⚠ 점검 오류: " + ex.Message); }
+            finally { orderBusy = false; }
+            string msg = string.Join("\n", L);
+            foreach (var l in L) StockLog(l);
+            Phone(msg);
+            return msg;
         }
 
         // ── 송장: msgood 주문/배송조회의 송장번호 → 네이버 발송처리 / 쿠팡 송장 업로드
@@ -2084,7 +2156,8 @@ namespace SalesTool
                         Addr = "경기 성남시 분당구 판교역로 235 (삼평동, 에이치스퀘어 엔동)", Tel1 = "010-0000-0000", Memo = "시험" } };
                     var res = await msgood.BulkOrder(OrderSync.BuildExcel(test), false, StockLog);
                     StockLog("발주 시험 결과: " + res.Message);
-                })));
+                }),
+                Btn("지금 점검 (휴대폰 알림)", async () => { await DailyCheck(); })));
             top.Controls.Add(Section("쿠팡 광고 키워드 (반자동: 목록은 자동으로 만들고, 광고센터 등록·입찰은 직접)"));
             var autoAd = new CheckBox { Text = "새 광고 보고서가 들어오면 자동으로 목록 만들기", Checked = set.AutoAdKw, AutoSize = true };
             autoAd.CheckedChanged += (s, e) => { set.AutoAdKw = autoAd.Checked; Store.Save(Store.SettingsPath, set); };

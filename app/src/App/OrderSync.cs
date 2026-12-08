@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -36,6 +36,7 @@ namespace SalesTool
         public Dictionary<string, OrderDone> Done = new Dictionary<string, OrderDone>();   // 발주한 주문 (Key → 기록)
         public Dictionary<string, string> Pending = new Dictionary<string, string>();      // 발주를 보냈지만 결과를 확인 못 한 주문 → 자동으로 다시 보내지 않음
         public string LastShortage;                                                       // 마지막 적립금 부족 안내
+        public string LastCheck;                                                          // 마지막 스토어 주문 확인 (자동 발주) 시각·결과
     }
 
     public static class OrderSync
