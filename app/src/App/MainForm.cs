@@ -146,6 +146,7 @@ namespace SalesTool
             list.SelectedIndexChanged += (s, e) => { if (refreshingList || list.SelectedItems.Count == 0) return; var sj = (Job)list.SelectedItems[0].Tag; if (sj != current || review.Controls.Count == 0) ShowJob(sj); };
             var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(4) };
             leftButtons.Controls.AddRange(new Control[] {
+                Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); }),
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
                 Btn("목록에서 지우기", RemoveSelected),
                 Btn("폴더 열기", () => { var j = Selected(); string d = j != null ? Store.JobDir(j.Code) : Store.JobsDir; Directory.CreateDirectory(d); Process.Start("explorer.exe", "\"" + d + "\""); }),
@@ -1752,6 +1753,8 @@ namespace SalesTool
                     await RegisterCore(j, failedOnly);
                     return J(new { message = "[" + j.Code + "] " + j.Status, results = j.Results });
                 }
+                case "/api/registerall":
+                    return J(new { message = await RegisterAllReview(false) });
                 case "/api/save_names":
                 {
                     var j = find(arg("code")); if (j == null) return MobileResponse.Error(404, "상품이 목록에 없습니다");
@@ -1818,6 +1821,48 @@ namespace SalesTool
             if (job.NeedPrice || job.Prices[1] <= 0) errors.Add("도매가·가격이 없습니다 (msgood 로그인 후 가격 다시 계산)");
             if (!File.Exists(Pipeline.ImagePath(job, "rep", 1))) errors.Add("대표이미지가 없습니다");
             return errors;
+        }
+
+        // 검토 대기 상품을 목록 위에서부터 한꺼번에 등록 (등록 못 할 상품은 건너뛰고 이유를 알려 줌)
+        bool registerAllBusy;
+        async Task<string> RegisterAllReview(bool ask)
+        {
+            if (registerAllBusy) { Status("검토 대기 전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
+            var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
+            var review = jobs.Where(j => j.Status == "검토 대기").OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
+            var ready = review.Where(j => RegisterProblems(j).Count == 0).ToList();
+            var skip = review.Where(j => RegisterProblems(j).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j))).ToList();
+            if (review.Count == 0) { if (ask) MessageBox.Show(this, "검토 대기 상품이 없습니다.", Text); return "검토 대기 상품이 없습니다"; }
+            string NL = Environment.NewLine;
+            if (ask)
+            {
+                var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
+                string msg = "검토 대기 " + review.Count + "개 중 " + ready.Count + "개를 " + string.Join(", ", accs) + " 계정에 위에서부터 차례로 등록합니다." + NL +
+                    (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다.") + NL +
+                    (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.") +
+                    (skip.Count > 0 ? NL + NL + "등록 못 해서 건너뛸 상품 " + skip.Count + "개:" + NL + string.Join(NL, skip.Take(15)) + (skip.Count > 15 ? NL + "…" : "") : "");
+                if (ready.Count == 0) { MessageBox.Show(this, msg, Text); return "등록할 수 있는 상품이 없습니다"; }
+                if (MessageBox.Show(this, msg + NL + NL + "진행할까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return "취소했습니다";
+            }
+            if (ready.Count == 0) return "등록할 수 있는 상품이 없습니다 (건너뜀 " + skip.Count + "개)";
+            registerAllBusy = true;
+            int done = 0, part = 0, fail = 0, n = 0;
+            try
+            {
+                foreach (var j in ready)
+                {
+                    n++;
+                    if (j.Status != "검토 대기") continue;
+                    Status("검토 대기 전체 등록 " + n + "/" + ready.Count + " · [" + j.Code + "] " + j.Name);
+                    await RegisterCore(j);
+                    if (j.Status == "등록 완료") done++; else if (j.Status == "일부 실패") part++; else fail++;
+                }
+            }
+            finally { registerAllBusy = false; }
+            string sum = "검토 대기 전체 등록 끝: 완료 " + done + "개" + (part > 0 ? " · 일부 실패 " + part + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "") + (skip.Count > 0 ? " · 건너뜀 " + skip.Count + "개" : "");
+            Status(sum); Phone(sum);
+            if (ask) MessageBox.Show(this, sum + (skip.Count > 0 ? NL + NL + "건너뛴 상품:" + NL + string.Join(NL, skip.Take(15)) : "") + (part + fail > 0 ? NL + NL + "실패한 상품은 목록에서 골라 [실패한 계정만 재시도]를 누르세요." : ""), Text);
+            return sum;
         }
 
         async Task RegisterCore(Job job, bool failedOnly = false)
