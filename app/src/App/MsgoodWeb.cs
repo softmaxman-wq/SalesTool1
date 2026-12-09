@@ -220,7 +220,10 @@ namespace SalesTool
   const brandEl = document.querySelector('.txt_brandName');
   const cats = [...document.querySelectorAll('.pnCateDetail')].map(a => a.innerText.trim());
   let main = '';
-  for (const img of document.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.indexOf('/files/goods/') >= 0) { main = img.src; break; } }
+  // 상품 페이지 맨 위 큰 사진(keyImg 첫 장)이 진짜 대표사진 — /files/goods/ 파일은 다른 상품 사진일 때가 있음 (3686·5209)
+  const key = document.querySelector('.keyImg img, .DetailSwipe img');
+  if (key && key.src && !/^data:/.test(key.src)) main = key.src;
+  if (!main) for (const img of document.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.indexOf('/files/goods/') >= 0) { main = img.src; break; } }
   const detail = [...document.querySelectorAll('.detailImg.innerContent img')].map(i => i.src).filter(s => s);
   return {
     login: body.indexOf('로그아웃') >= 0,

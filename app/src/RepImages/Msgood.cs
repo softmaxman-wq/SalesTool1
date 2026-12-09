@@ -69,6 +69,13 @@ namespace RepImages
             }
             // 브랜드 칸이 비었거나("-") 키워드 목록이 들어 있으면 쓰지 않음 (상품명 첫 단어는 브랜드가 아닐 때가 많아 쓰지 않음)
             if (brand == "-" || (brand != null && brand.Contains(","))) brand = null;
+            // 상품 페이지 맨 위 큰 사진(keyImg 첫 장)을 먼저 — /files/goods/ 파일은 다른 상품 사진일 때가 있음 (3686·5209)
+            int ki = html.IndexOf("keyImg", StringComparison.Ordinal);
+            if (ki >= 0)
+            {
+                var k = Regex.Match(html.Substring(ki, Math.Min(4000, html.Length - ki)), @"<img[^>]+?(?:data-src|src)=[""']([^""']+\.(?:jpg|jpeg|png|gif))[""']", RegexOptions.IgnoreCase);
+                if (k.Success) { string ku = k.Groups[1].Value; return ku.StartsWith("http") ? ku : ku.StartsWith("//") ? "https:" + ku : Base + (ku.StartsWith("/") ? "" : "/") + ku; }
+            }
             var m = Regex.Match(html, @"(?:src|data-src)=[""']([^""']*/files/goods/[^""']+\.(?:jpg|jpeg|png|gif))[""']", RegexOptions.IgnoreCase);
             if (!m.Success) throw new Exception("msgood4u 상품 사진을 찾지 못했습니다.");
             string u = m.Groups[1].Value;
