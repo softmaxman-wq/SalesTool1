@@ -682,6 +682,13 @@ namespace SalesTool
         public static string RepOtherProduct(Job job)
         {
             if (string.IsNullOrEmpty(job.RepText) || string.IsNullOrEmpty(job.OcrText)) return null;
+            // 사진에 이름난 브랜드(락토핏·종근당…)가 있는데 상품명·상세 페이지엔 없으면 다른 상품 사진 (5209 ← 락토핏 골드)
+            string nk0 = Key(job.Name + " " + job.Brand), ok0 = Key(job.OcrText), rk0 = Key(job.RepText);
+            foreach (var b in Naming.KnownBrands)
+            {
+                string bk = Key(b);
+                if (bk.Length >= 3 && Regex.IsMatch(bk, "[가-힣]") && rk0.Contains(bk) && !nk0.Contains(bk) && !ok0.Contains(bk)) return b;
+            }
             string rk = Key(job.RepText);
             if (Regex.Matches(rk, "[가-힣]").Count < 6) return null;
             var nameWords = Naming.SeedCandidates(job.Name, job.Brand).Item1.Concat(Regex.Split(job.Name ?? "", @"\s+"))
@@ -1937,6 +1944,17 @@ namespace SalesTool
                         var dl = ExtraImages.OcrLines.Read(detail, m => { });
                         var pkg = Naming.SeedCandidates(job.Name, job.Brand).Item1.Select(Key).Where(x => x.Length >= 4).ToList();
                         alt = ProductShot(detail, ExtraImages.Sections.Find(detail, dl, null, pkg, job.Seed));
+                        // 흰 바탕 상품 사진 구간이 없으면(회색 바탕 5209 굿앤키즈) 상세 페이지 맨 위 첫 화면(보통 상품 사진)을 정사각으로
+                        if (alt == null)
+                        {
+                            int w = detail.Width, h = Math.Min(detail.Height, (int)(w * 1.3)), top = Math.Min(detail.Height - h, w / 10);
+                            alt = new Bitmap(h, h);
+                            using (var g = Graphics.FromImage(alt))
+                            {
+                                g.Clear(Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                                g.DrawImage(detail, new Rectangle((h - w) / 2, 0, w, h), new Rectangle(0, top, w, h), GraphicsUnit.Pixel);
+                            }
+                        }
                     }
                 }
                 catch { alt = null; }
