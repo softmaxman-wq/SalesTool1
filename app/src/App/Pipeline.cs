@@ -96,7 +96,7 @@ namespace SalesTool
             step("2/6 상세 페이지 글자 읽는 중");
             job.OcrText = await Task.Run(() => ProductUploader.Ocr.ReadDetailImages(job.DetailHtml, m => { }));
             job.RepText = await Task.Run(() => ReadRepText(job.MainImageUrl));
-            job.RepMismatch = RepOtherProduct(job);
+            job.RepMismatch = RepOtherProduct(job) ?? SharedRepPhoto(job);
             if (job.RepMismatch != null) job.RepText = null;   // 다른 상품 포장의 건강기능식품 표시로 판단하지 않게
             var facts = ProductUploader.ProductFacts.Extract(job.OcrText, job.Name, job.Volume);
             JudgeHealth(job, facts.HealthFunctional);
@@ -661,6 +661,24 @@ namespace SalesTool
 
         // msgood 대표 사진이 다른 상품인지: 사진 글자에 상품명 단어가 하나도 없고, 사진에 두 번 이상 나온 상품 이름(천명환)이 상세 페이지에는 없을 때
         //  → 그 이름을 돌려줌 (아니면 null)
+        // msgood 이 다른 상품과 같은 대표 사진 파일을 걸어 둔 경우 (3686 ← 20945 웰러스 사진)
+        // 사진 글자에 다른 상품 상품명의 첫 말(브랜드)이 있고 이 상품 첫 말은 없으면 → 다른 상품 사진
+        public static string SharedRepPhoto(Job job)
+        {
+            if (string.IsNullOrEmpty(job.MainImageUrl)) return null;
+            string baseCode = Regex.Replace(job.Code ?? "", @"-\d+$", "");
+            string rk = Key(job.RepText ?? "");
+            Func<string, string> first = n => Regex.Replace(Key(Regex.Split((n ?? "").Trim(), @"\s+")[0]), "[0-9a-z]+", "");
+            foreach (var o in Store.LoadJobs())
+            {
+                if (o.Code == job.Code || Regex.Replace(o.Code ?? "", @"-\d+$", "") == baseCode || o.MainImageUrl != job.MainImageUrl) continue;
+                string mine = first(job.Name), other = first(o.Name);
+                if (rk.Length > 0 && other.Length >= 2 && rk.Contains(other) && !(mine.Length >= 2 && rk.Contains(mine))) return Regex.Split(o.Name.Trim(), @"\s+")[0];
+                job.HealthNote = ((job.HealthNote ?? "") + " / msgood 대표 사진 파일이 [" + o.Code + "] 상품과 같음 — 대표이미지 확인 필요").TrimStart(' ', '/');
+            }
+            return null;
+        }
+
         public static string RepOtherProduct(Job job)
         {
             if (string.IsNullOrEmpty(job.RepText) || string.IsNullOrEmpty(job.OcrText)) return null;

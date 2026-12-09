@@ -13,6 +13,15 @@ namespace SalesTool
         static readonly Dictionary<string, Registrar> cache = new Dictionary<string, Registrar>();
         static readonly Dictionary<string, MarketConfig> configs = new Dictionary<string, MarketConfig>();
 
+        // 쿠팡 필수 구매 옵션(개당 캡슐/정)용: 상품명·용량에 캡슐·정·포 수가 없으면 상세 이미지 글자의 "450mg x 60캡슐"에서 찾아 붙임
+        static string SourceWithCount(Job job)
+        {
+            string name = job.Name ?? "";
+            if (Regex.IsMatch(name + " " + (job.Volume ?? ""), @"\d+\s*(정|캡슐|알|포|회분)")) return name;
+            var m = Regex.Match(job.OcrText ?? "", @"[xX×]\s*(\d{1,3})\s*(캡슐|정|포)");
+            return m.Success ? name + " " + m.Groups[1].Value + m.Groups[2].Value : name;
+        }
+
         public static string KeyFile { get { return MarketConfig.Locate(Store.Dir); } }
 
         public static MarketConfig Config(string id)
@@ -89,7 +98,7 @@ namespace SalesTool
 
                 var p = new ProductInput
                 {
-                    Code = job.Code, Brand = job.Brand ?? "", DetailHtml = job.DetailHtml, Volume = job.Volume, SourceName = job.Name,
+                    Code = job.Code, Brand = job.Brand ?? "", DetailHtml = job.DetailHtml, Volume = job.Volume, SourceName = SourceWithCount(job),
                     NaverCategory = job.NaverCat, CoupangCategory = job.CoupangCat, Test = set.NaverPaused,
                     CoupangApprove = set.CoupangApprove, NaverSell = set.NaverSell, Facts = facts, HealthFunctional = job.Health, Stock = set.Stock,
                 };
