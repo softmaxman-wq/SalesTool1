@@ -940,7 +940,7 @@ namespace SalesTool
                     try
                     {
                         Status("공급사 원래 상품 사진으로 복구 중...");
-                        string url = string.IsNullOrEmpty(job.MainImageUrl) ? RepImages.Msgood.MainImageUrl(job.Url, out _) : job.MainImageUrl;
+                        string url = Pipeline.MainUrl(job);
                         using (var bmp = RepImages.Msgood.DownloadImage(url))
                         {
                             AiImageGen.ApplyImageToJob(job, bmp, learned, Status);

@@ -95,7 +95,7 @@ namespace SalesTool
             // 상세 페이지 글자부터 읽음: 주 키워드(시작 단어)·키워드·"상품에 있는 말인지" 판단에 씀
             step("2/6 상세 페이지 글자 읽는 중");
             job.OcrText = await Task.Run(() => ProductUploader.Ocr.ReadDetailImages(job.DetailHtml, m => { }));
-            job.RepText = await Task.Run(() => ReadRepText(job.MainImageUrl));
+            job.RepText = await Task.Run(() => ReadRepText(MainUrl(job)));
             job.RepMismatch = RepOtherProduct(job) ?? SharedRepPhoto(job);
             if (job.RepMismatch != null) job.RepText = null;   // 다른 상품 포장의 건강기능식품 표시로 판단하지 않게
             var facts = ProductUploader.ProductFacts.Extract(job.OcrText, job.Name, job.Volume);
@@ -1930,7 +1930,7 @@ namespace SalesTool
 
             // 대표이미지 1~6통 (상품명 자리에 시작 단어)
             step("5/6 대표이미지: 상품 사진 받는 중");
-            string mainUrl = string.IsNullOrEmpty(job.MainImageUrl) ? RepImages.Msgood.MainImageUrl(job.Url, out _) : job.MainImageUrl;
+            string mainUrl = MainUrl(job);
             var brandWords = new List<string>(); var packageText = new List<string>();
             // msgood 대표 사진이 다른 상품이면(부부 부추 → 천명환 사진) 상세 페이지의 첫 상품 사진 구간으로
             Bitmap alt = null;
@@ -2106,6 +2106,18 @@ namespace SalesTool
         }
 
         // 대표이미지 라벨 OCR 텍스트와 상품명에서 [핵심 성분명 + 제형] 최우선 검색어 생성 (예: "홍화씨유 캡슐")
+        // msgood 대표 사진 주소: 사진 파일이 아니면(4242-2: .../files/goods/024001000/ 폴더 주소) 상품 페이지 맨 위 사진으로 다시 찾음
+        public static string MainUrl(Job job)
+        {
+            string u = job.MainImageUrl ?? "";
+            if (!Regex.IsMatch(u, @"\.(jpe?g|png|gif|webp)(\?.*)?$", RegexOptions.IgnoreCase))
+            {
+                u = RepImages.Msgood.MainImageUrl(job.Url, out _);
+                job.MainImageUrl = u;
+            }
+            return u;
+        }
+
         public static string BuildRepCategoryQuery(Job job)
         {
             if (job == null) return null;
@@ -2358,7 +2370,7 @@ namespace SalesTool
         public static void EnsureNaverImages(Job job)
         {
             if (File.Exists(ImagePath(job, "naver", 6)) || job.RepMismatch != null || !File.Exists(ImagePath(job, "rep", 1))) return;
-            string url = string.IsNullOrEmpty(job.MainImageUrl) ? RepImages.Msgood.MainImageUrl(job.Url, out _) : job.MainImageUrl;
+            string url = MainUrl(job);
             var enc = ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == ImageFormat.Jpeg.Guid);
             var q = new EncoderParameters(1); q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 93L);
             using (var photo = RepImages.Msgood.DownloadImage(url))
