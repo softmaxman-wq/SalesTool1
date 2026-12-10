@@ -450,7 +450,9 @@ namespace ProductUploader
                     case "비건 여부": case "유기농/친환경 등": val = pick("해당없음"); break;
                 }
                 if (val != null)
-                    list.Add(new Dictionary<string, object> { { "attributeTypeName", name }, { "attributeValueName", val } });
+                    // 검색필터는 구매옵션이 아님: exposed 를 안 주면 쿠팡이 "건강식품 타입"을 구매옵션(EXPOSED)으로 잡아
+                    // "유효하지 않은 구매 옵션" → Wing 에서 "시스템이 불안정합니다" 로 승인요청이 안 됨 (21772)
+                    list.Add(new Dictionary<string, object> { { "attributeTypeName", name }, { "attributeValueName", val }, { "exposed", Convert.ToString(a.ContainsKey("exposed") ? a["exposed"] : "") == "EXPOSED" ? "EXPOSED" : "NONE" } });
             }
             return list;
         }
