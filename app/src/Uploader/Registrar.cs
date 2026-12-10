@@ -599,13 +599,14 @@ namespace ProductUploader
             Func<string, List<string>, string, string> unitOf = (name, units, want) => units.FirstOrDefault(x => string.Equals(x, want, StringComparison.OrdinalIgnoreCase)) ?? units.FirstOrDefault() ?? want;
             List<string> us;
             bool done = false;
-            if (mandatory.TryGetValue("개당 중량", out us)) { double g = total("", "kg|g(?!r)"); if (g > 0) { list.Add(Attr("개당 중량", g.ToString("0.##", CultureInfo.InvariantCulture) + unitOf("개당 중량", us, "g"))); done = true; } }
-            if (!done && mandatory.TryGetValue("개당 용량", out us)) { double ml = total("", "ml|l"); if (ml > 0) { list.Add(Attr("개당 용량", ml.ToString("0.##", CultureInfo.InvariantCulture) + unitOf("개당 용량", us, "ml"))); done = true; } }
-            if (mandatory.TryGetValue("개당 캡슐/정", out us) && !list.Cast<Dictionary<string, object>>().Any(a => (string)a["attributeTypeName"] == "개당 캡슐/정"))
+            // 개당 캡슐/정·개당 중량·개당 용량은 같은 묶음이라 하나만 (둘 다 넣으면 쿠팡 "유효하지 않은 구매 옵션" — 3686·22013 30포 60g)
+            if (mandatory.TryGetValue("개당 캡슐/정", out us))
             {
                 var cm = Regex.Match(text, @"(\d+)\s*(정|캡슐|알|포|회분)");
                 if (cm.Success) { string want = cm.Groups[2].Value == "포" || cm.Groups[2].Value == "회분" ? "회분" : "정"; list.Add(Attr("개당 캡슐/정", cm.Groups[1].Value + unitOf("개당 캡슐/정", us, want))); done = true; }
             }
+            if (!done && mandatory.TryGetValue("개당 중량", out us)) { double g = total("", "kg|g(?!r)"); if (g > 0) { list.Add(Attr("개당 중량", g.ToString("0.##", CultureInfo.InvariantCulture) + unitOf("개당 중량", us, "g"))); done = true; } }
+            if (!done && mandatory.TryGetValue("개당 용량", out us)) { double ml = total("", "ml|l"); if (ml > 0) { list.Add(Attr("개당 용량", ml.ToString("0.##", CultureInfo.InvariantCulture) + unitOf("개당 용량", us, "ml"))); done = true; } }
             if (list.Count > 0)
             {
                 if (mandatory.ContainsKey("수량") || mandatory.Count == 0) list.Add(Attr("수량", count + "개"));
