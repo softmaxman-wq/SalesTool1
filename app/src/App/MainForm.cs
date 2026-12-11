@@ -1798,6 +1798,19 @@ namespace SalesTool
                     var rows = await Task.Run(() => SalesStats.Load(set, 30, m => { }, probs));
                     return J(new { count = rows.Sum(r => r.Count), amount = rows.Sum(r => r.Amount), rows = rows.Take(50).Select(r => new { market = r.Market, code = r.Code, name = r.Name, count = r.Count, amount = r.Amount }).ToList(), problems = probs });
                 }
+                case "/api/remake":
+                {
+                    // 초안 다시 만들기 (휴대폰·원격용). 진행 중이거나 이미 등록한 상품은 건너뜀
+                    var done = new List<string>(); var skip = new List<string>();
+                    foreach (var c in Regex.Split(arg("codes") ?? "", @"[\s,]+").Where(x => x.Length > 0).Distinct())
+                    {
+                        var j = find(c);
+                        if (j == null || j.Status == "진행 중" || !string.IsNullOrEmpty(j.Registered)) { skip.Add(c); continue; }
+                        ResetJob(j); done.Add(c);
+                    }
+                    if (done.Count > 0) Pump();
+                    return J(new { message = "다시 만들기: " + (done.Count > 0 ? string.Join(",", done) : "없음") + (skip.Count > 0 ? " (건너뜀: " + string.Join(",", skip) + ")" : "") });
+                }
                 case "/api/continue":
                     if (paused) { paused = false; continueButton.Visible = false; Pump(); return J(new { message = "다시 시작했습니다" }); }
                     return J(new { message = "멈춘 작업이 없습니다" });
