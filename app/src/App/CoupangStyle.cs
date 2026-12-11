@@ -91,11 +91,11 @@ namespace SalesTool
             string persona = null;
             if (!IsPet(job))
             {
-                foreach (var p in Personas) if (Regex.IsMatch(name, p[0], RegexOptions.IgnoreCase)) { persona = p[1]; break; }
+                // 쏘팔메토·전립선은 남성 제품: 여성·여자·20대는 넣지 않음 (하이맨처럼 이름에 '맨'이 있어도)
+                if (Regex.IsMatch(name + " " + (job.Seed ?? "") + " " + cat, "쏘팔메토|소팔메토|전립선")) persona = MaleAdult;
+                if (persona == null) foreach (var p in Personas) if (Regex.IsMatch(name, p[0], RegexOptions.IgnoreCase)) { persona = p[1]; break; }
                 // 사장님이 이 상품에 고른 말이 아이 대상(초등학생유산균·아이유산균)이면 아이 묶음
                 if (persona == null && pro && Regex.IsMatch(string.Join(" ", job.Names.Where(kv => kv.Key.StartsWith("n")).Select(kv => kv.Value)), "초등학생|어린이|키즈|아이유산균|유아")) persona = Personas[0][1];
-                // 쏘팔메토·전립선은 남성 제품: 여성·여자·20대는 넣지 않음
-                if (persona == null && Regex.IsMatch(name + " " + (job.Seed ?? "") + " " + cat, "쏘팔메토|소팔메토|전립선")) persona = MaleAdult;
                 if (persona == null && cat.StartsWith("식품>건강식품")) persona = AdultAll;
                 else if (persona == null && cat.StartsWith("식품")) persona = Family;
             }
