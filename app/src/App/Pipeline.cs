@@ -1827,9 +1827,11 @@ namespace SalesTool
                     // 상품과 안 맞는 말 마지막 거르기 (종근당 쏘팔메토 120캡슐에 '쏘팔메토 60캡슐'·'쏘팔메토1000MG'·'쏘팔메토 옥타코사놀')
                     //  #1·#3 은 다른 회사 브랜드 앞부분('일양 쏘팔메토' ← 일양약품쏘팔메토)도 뺌. 이 PC 키워드 세팅의 말은 그대로
                     var brandKeys = personWords.Concat(brandProductWords).Select(TagClean.Key).Where(k => k.Length >= 3).ToList();
-                    string nameKF = Key(job.Name);
-                    Func<string, bool> brandHead = t => t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => Key(x))
-                        .Any(tk => tk.Length >= 2 && !nameKF.Contains(tk) && !coreTerms.Any(c => c.Length >= 2 && tk.Contains(c)) && brandKeys.Any(b => b.StartsWith(tk)));
+                    string nameKF = Key(job.Name), ocrKF = Key(job.OcrText ?? "");
+                    // 붙여 쓴 말(일양쏘팔메토)은 핵심어(쏘팔메토)를 떼고 남은 앞부분(일양)으로 봄
+                    Func<string, string> headOf = tk => { foreach (var c in coreTerms.Where(c => c.Length >= 2).OrderByDescending(c => c.Length)) { int i = tk.IndexOf(c); if (i > 0) return tk.Substring(0, i); if (i == 0) return ""; } return tk; };
+                    Func<string, bool> brandHead = t => t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => headOf(Key(x)))
+                        .Any(tk => tk.Length >= 2 && !nameKF.Contains(tk) && !ocrKF.Contains(tk) && brandKeys.Any(b => b.StartsWith(tk)));
                     Func<string, bool> specOk = t => ownKeys.Contains(TagClean.Key(t)) || (numsOk(Regex.Replace(t, @"\d0대|\d세대", "")) && fits(t));
                     var specDrop = tags1.Concat(tags3).Where(t => !specOk(t) || (!ownKeys.Contains(TagClean.Key(t)) && brandHead(t))).Concat(tags2.Where(t => !specOk(t))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (specDrop.Count > 0)
