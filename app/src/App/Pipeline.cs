@@ -1824,6 +1824,21 @@ namespace SalesTool
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
                     tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
                     tags3 = TagClean.Build(tags3, keepSafe, refill, new HashSet<string>(tags1.Concat(tags2).Select(TagClean.Key)));
+                    // 상품과 안 맞는 말 마지막 거르기 (종근당 쏘팔메토 120캡슐에 '쏘팔메토 60캡슐'·'쏘팔메토1000MG'·'쏘팔메토 옥타코사놀')
+                    //  #1·#3 은 다른 회사 브랜드 앞부분('일양 쏘팔메토' ← 일양약품쏘팔메토)도 뺌. 이 PC 키워드 세팅의 말은 그대로
+                    var brandKeys = personWords.Concat(brandProductWords).Select(TagClean.Key).Where(k => k.Length >= 3).ToList();
+                    string nameKF = Key(job.Name);
+                    Func<string, bool> brandHead = t => t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => Key(x))
+                        .Any(tk => tk.Length >= 2 && !nameKF.Contains(tk) && !coreTerms.Any(c => c.Length >= 2 && tk.Contains(c)) && brandKeys.Any(b => b.StartsWith(tk)));
+                    Func<string, bool> specOk = t => ownKeys.Contains(TagClean.Key(t)) || (numsOk(Regex.Replace(t, @"\d0대|\d세대", "")) && fits(t));
+                    var specDrop = tags1.Concat(tags3).Where(t => !specOk(t) || (!ownKeys.Contains(TagClean.Key(t)) && brandHead(t))).Concat(tags2.Where(t => !specOk(t))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (specDrop.Count > 0)
+                    {
+                        tags1 = tags1.Where(t => !specDrop.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
+                        tags2 = tags2.Where(t => !specDrop.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
+                        tags3 = tags3.Where(t => !specDrop.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
+                        job.Results.Add("쿠팡 검색어: 이 상품과 수량·성분·브랜드가 달라서 뺌 — " + string.Join(", ", specDrop.Take(15)));
+                    }
                     job.CoupangTags1 = tags1;
                     job.CoupangTags2 = tags2;
                     job.CoupangTags3 = tags3;

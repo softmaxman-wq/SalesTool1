@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -28,7 +28,7 @@ namespace SalesTool
         }
         public static bool Disease(string t) { return DiseaseRe.IsMatch(Key(t)) || Regex.IsMatch(" " + (t ?? "") + " ", @"\s약\s"); }
         // 유명인·의사·약사 말 (#2 샵 몫이라 #1·#3 에는 안 넣음)
-        static readonly Regex PersonRe = new Regex("유재석|강호동|신동엽|이만기|송가인|임영웅|정동원|장민호|영탁|이찬원|김종국|아이유|여에스더|오은영|이경제|이시형|서재걸|권오중|남재현|박용우|유태우|홍혜걸|고약사|약들약|리틀약사|정세연|김연아|박서준|차승원|조승우|이병헌|김혜수|전지현|이영애|공유|현빈|마동석|조정석|남궁민|안정환|추성훈|김동현|하정우|성동일|김소형|김오곤|이승남|한가인|오한진|이은지|의사|약사|한의사|닥터|원장|교수|박사|명의");
+        static readonly Regex PersonRe = new Regex("유재석|강호동|남진|신동엽|이만기|송가인|임영웅|정동원|장민호|영탁|이찬원|김종국|아이유|여에스더|오은영|이경제|이시형|서재걸|권오중|남재현|박용우|유태우|홍혜걸|고약사|약들약|리틀약사|정세연|김연아|박서준|차승원|조승우|이병헌|김혜수|전지현|이영애|공유|현빈|마동석|조정석|남궁민|안정환|추성훈|김동현|하정우|성동일|김소형|김오곤|이승남|한가인|오한진|이은지|의사|약사|한의사|닥터|원장|교수|박사|명의");
         public static bool Person(string t) { return PersonRe.IsMatch(Key(t)); }
 
         // 영어+숫자 낱말(bnr17)의 한 글자 틀린 꼴(bmr17)을 찾음: 덜 나온 쪽을 오타로
