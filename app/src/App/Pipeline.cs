@@ -2228,6 +2228,11 @@ namespace SalesTool
             {
                 queries.Insert(0, repQuery);
             }
+            // msgood 분류 끝 이름(쏘팔메토)이 상품명에 있으면 그 말로 먼저 찾음
+            //  (뉴일리 7중복합기능성 옥타맨 파워쏘팔메토90캡슐(3개월) → '복합기능성'·'개월'로 찾아 기타건강보조식품·멀티비타민이 됐음)
+            string mLeaf = Regex.Replace((job.Category ?? "").Split('>').Last(), @"\s+", "");
+            bool mLeafInName = mLeaf.Length >= 2 && Regex.Replace(job.Name ?? "", @"\s+", "").Contains(mLeaf);
+            if (mLeafInName && ForcedCatPath(job) == null) queries.Insert(0, mLeaf);
             queries = queries.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var tally = new Dictionary<string, int>();
             // 환·정·캡슐 같은 가공 형태(또는 엠굿 건강기능식품)면 원물 카테고리(농산물>토마토·수산물>미역)는 맞지 않음
@@ -2276,6 +2281,17 @@ namespace SalesTool
                 {
                     var hf = tally.Where(kv => kv.Key.Contains("건강식품")).OrderByDescending(kv => kv.Value).FirstOrDefault();
                     if (hf.Key != null && hf.Value >= top.Value * 0.2) job.CatPath = hf.Key;
+                }
+                // msgood 분류 끝 이름과 같은 네이버 카테고리(…>쏘팔메토)가 나왔으면 그쪽으로. 쿠팡도 그 말로 찾음
+                if (mLeafInName && ForcedCatPath(job) == null && (job.CatPath ?? "").Split('>').Last() != mLeaf)
+                {
+                    var ml = tally.Where(kv => kv.Key.Split('>').Last() == mLeaf).OrderByDescending(kv => kv.Value).FirstOrDefault();
+                    if (ml.Key != null)
+                    {
+                        step("2/6 msgood 분류(" + mLeaf + ")와 같은 카테고리로 정함 (검색 결과 1위: " + job.CatPath + ")");
+                        job.CatPath = ml.Key; job.NaverCat = null; job.NaverCatName = null;
+                        repQuery = mLeaf;
+                    }
                 }
             }
             // msgood 분류가 유산균이면 프로바이오틱스(또는 프리바이오틱스)로 고정: 가르시니아·카테킨·바나바잎 카테고리로 잡히면 상품명도 그쪽 단어로 채워짐
