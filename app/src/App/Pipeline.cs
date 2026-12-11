@@ -2356,6 +2356,12 @@ namespace SalesTool
                     }
                     // msgood 분류가 유산균이면 쿠팡도 '유산균' 카테고리로 고정 (상위 5개 상품 다수결이 MCT오일/영양제 등으로 빗나가는 일이 많음)
                     if (forcedCat != null && (job.CoupangCatName ?? "") != "유산균") { job.CoupangCat = "58991"; job.CoupangCatName = "유산균"; }
+                    // msgood 분류 끝 이름(쏘팔메토)이 상품명에 있는데 쿠팡이 다른 카테고리(MCT오일/영양제)면, 그 이름의 쿠팡 카테고리가 있을 때 그쪽으로
+                    if (forcedCat == null && mLeafInName && !(job.CoupangCatName ?? "").Contains(mLeaf))
+                    {
+                        var km = reg.SuggestCoupangCategory(mLeaf);
+                        if (km != null && (km.Item2 ?? "").Contains(mLeaf)) { job.CoupangCat = km.Item1; job.CoupangCatName = km.Item2; }
+                    }
 
                     // 2순위: API 기반 예측 (CoupangCat이 미결정되었을 때만 fallback)
                     if (job.CoupangCat == null)

@@ -173,7 +173,8 @@ namespace SalesTool
         // 상품 종류 단어: 보통 상품명 맨 끝 단어. 단 "오메가3+비타민D" 처럼 + 로 묶였으면 + 앞이 주 상품
         public static string MainTypeWord(string name, string brand)
         {
-            string n = name ?? "";
+            // 기간 표시((3개월)·2개월분)는 상품 종류가 아님: '개월'이 종류 단어가 되어 '신생아 개월수 왕관'이 검색어로 들어갔음
+            string n = Regex.Replace(name ?? "", @"\(?\s*\d+\s*(개월|일)분?\s*\)?", " ");
             int plus = n.IndexOf('+');
             if (plus > 0)
             {
@@ -208,7 +209,7 @@ namespace SalesTool
         // msgood 상품명에서 브랜드·용량을 뺀 핵심 (네이버 쇼핑에서 카테고리를 찾을 때 검색어)
         public static string CoreName(string name, string brand)
         {
-            var sc = SeedCandidates(name, brand);
+            var sc = SeedCandidates(Regex.Replace(name ?? "", @"\(?\s*\d+\s*(개월|일)분?\s*\)?", " "), brand);
             return string.Join(" ", sc.Item1);
         }
 
