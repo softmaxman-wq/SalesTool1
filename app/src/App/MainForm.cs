@@ -1911,7 +1911,7 @@ namespace SalesTool
                             {
                                 var reg = Accounts.Registrar(acc, set, false);
                                 if (reg == null) continue;
-                                string r = reg.FixRejectedCoupang(m.Value, set.CoupangApprove, x => Status("[" + j.Code + "] " + x));
+                                string r = reg.FixRejectedCoupang(m.Value, set.CoupangApprove, x => Status("[" + j.Code + "] " + x), j.DetailHtml);
                                 if (r == null) continue;
                                 if (r.StartsWith("이미지 주소")) fixedN++; else other++;
                                 lines.Add("[" + j.Code + "] #" + acc + " " + r);

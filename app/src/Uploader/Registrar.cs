@@ -407,18 +407,31 @@ namespace ProductUploader
 
         // 쿠팡 승인반려 상품 고치기: 상세·이미지에 쿠팡이 못 받는 주소(msgood cafe24)가 있으면 네이버 이미지 서버 주소로 바꿔 다시 저장
         // 반려 상태가 아니면 null. approve 면 승인요청까지
-        public string FixRejectedCoupang(string sellerProductId, bool approve, Action<string> log)
+        public string FixRejectedCoupang(string sellerProductId, bool approve, Action<string> log, string detailHtml = null)
         {
             if (coupang == null || naver == null) return null;
             string path = "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/" + sellerProductId;
             var data = Obj(Obj(json.DeserializeObject(coupang.Send("GET", path, null)))["data"]);
             if (Convert.ToString(data["statusName"]) != "승인반려") return null;
+            // 쿠팡은 반려하면서 못 받은 상세 사진을 지워 두기도 함 → 판매도구에 있는 원래 상세(msgood 사진)를 네이버 이미지 서버에 올려 새로 채움
+            string newContent = null;
+            if (!string.IsNullOrWhiteSpace(detailHtml))
+            {
+                newContent = Regex.Replace(NaverDetail(detailHtml, log) ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase);
+                if (!newContent.Contains("pstatic.net")) return "상세 사진을 네이버 이미지 서버에 올리지 못함 (네이버 키 확인)";
+            }
             int changed = 0;
             var upCache = new Dictionary<string, string>();
             foreach (var it in ((IEnumerable)data["items"]).Cast<Dictionary<string, object>>())
             {
                 object v;
-                if (it.TryGetValue("contents", out v) && v is IEnumerable)
+                if (newContent != null)
+                {
+                    it["contents"] = new object[] { new Dictionary<string, object> { { "contentsType", "HTML" },
+                        { "contentDetails", new object[] { new Dictionary<string, object> { { "content", newContent }, { "detailType", "TEXT" } } } } } };
+                    changed++;
+                }
+                else if (it.TryGetValue("contents", out v) && v is IEnumerable)
                     foreach (var c in ((IEnumerable)v).Cast<Dictionary<string, object>>())
                     {
                         object cd;
@@ -449,10 +462,10 @@ namespace ProductUploader
             if (changed == 0) return "바꿀 이미지 주소가 없음 (윙에서 반려 사유 확인 필요)";
             foreach (var k in new[] { "trackingId", "statusName", "mdId", "mdName", "confirmationToken", "roleCode", "status" }) data.Remove(k);
             data["requested"] = approve;
-            log("쿠팡 반려 상품 " + sellerProductId + " 이미지 주소 바꿔 다시 저장 중...");
+            log("쿠팡 반려 상품 " + sellerProductId + " 상세 사진 바꿔 다시 저장 중...");
             var res = Obj(json.DeserializeObject(coupang.Send("PUT", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products", json.Serialize(data))));
             if (Convert.ToString(res["code"]) != "SUCCESS") throw new Exception("쿠팡 수정 실패: " + res["message"]);
-            return "이미지 주소 " + changed + "곳 바꿔 다시 저장" + (approve ? " (승인요청 함)" : " (임시저장 - 윙에서 승인요청 필요)");
+            return "이미지 주소 바꿔 다시 저장" + (approve ? " (승인요청 함)" : " (임시저장 - 윙에서 승인요청 필요)");
         }
 
         // 쿠팡 등록에 쓸 수 있는 카테고리 번호인지 (쿠팡 카테고리 유효성 검사 API)
