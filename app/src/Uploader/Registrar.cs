@@ -396,6 +396,39 @@ namespace ProductUploader
             return Tuple.Create(Convert.ToString(d["predictedCategoryId"]), Convert.ToString(d["predictedCategoryName"]));
         }
 
+        // 쿠팡 등록에 쓸 수 있는 카테고리 번호인지 (쿠팡 카테고리 유효성 검사 API)
+        // 쿠팡 사이트 번호 중에는 맨 끝 단계가 아니거나 등록용이 아닌 번호(예: 310667)가 있어 등록이 거절됨
+        // 확인 자체가 안 되면(네트워크 등) 막지 않음
+        static readonly Dictionary<string, bool> catOk = new Dictionary<string, bool>();
+        public bool CoupangCategoryOk(string code)
+        {
+            code = (code ?? "").Trim();
+            long dummy;
+            if (!long.TryParse(code, out dummy)) return false;
+            lock (catOk) { bool v; if (catOk.TryGetValue(code, out v)) return v; }
+            bool ok;
+            try
+            {
+                var res = Obj(json.DeserializeObject(coupang.Send("GET", "/v2/providers/seller_api/apis/api/v1/marketplace/meta/display-categories/" + code + "/status", null)));
+                ok = Convert.ToString(res["code"]) == "SUCCESS" && Convert.ToString(res["data"]).ToLowerInvariant() == "true";
+            }
+            catch (ApiException ex) { if (ex.Status != 400 && ex.Status != 404) return true; ok = false; }
+            catch { return true; }
+            lock (catOk) catOk[code] = ok;
+            return ok;
+        }
+
+        // 쓸 수 없는 번호면 이름들로 쿠팡 추천 카테고리를 찾아 바꿈 (못 찾으면 기타영양제 73137). 그대로 쓸 수 있으면 null
+        public Tuple<string, string> FixCoupangCategory(string code, params string[] names)
+        {
+            if (coupang == null || CoupangCategoryOk(code)) return null;
+            foreach (var n in names.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                try { var k = SuggestCoupangCategory(n.Trim()); if (k != null && CoupangCategoryOk(k.Item1)) return k; } catch { }
+            }
+            return CoupangCategoryOk("73137") ? Tuple.Create("73137", "기타영양제") : null;
+        }
+
         static List<string> Strings(Dictionary<string, object> a, string key)
         {
             object v;

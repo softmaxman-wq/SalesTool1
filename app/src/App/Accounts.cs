@@ -158,6 +158,21 @@ namespace SalesTool
                     p.CoupangName = cname;
                     foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], Normal = Pipeline.NormalPrice(job, n), ImageFile = FrameImages.ForCoupang(job, plan, n, log) });
                     any = true;
+                    // 쿠팡이 받지 않는 카테고리 번호면 등록 전에 쓸 수 있는 카테고리로 바꿈
+                    if (!string.IsNullOrWhiteSpace(p.CoupangCategory))
+                    {
+                        try
+                        {
+                            string leaf = (job.NaverCatName ?? job.CatPath ?? "").Split('>').Last().Trim();
+                            var fix = reg.FixCoupangCategory(p.CoupangCategory, job.CoupangCatName, leaf, job.Name);
+                            if (fix != null)
+                            {
+                                job.Results.Add("– #" + a + " 쿠팡 카테고리 " + p.CoupangCategory + "(" + job.CoupangCatName + ")는 쿠팡에 등록할 수 없는 번호라 " + fix.Item1 + "(" + fix.Item2 + ")로 바꿈");
+                                p.CoupangCategory = job.CoupangCat = fix.Item1; job.CoupangCatName = fix.Item2;
+                            }
+                        }
+                        catch { }
+                    }
                     try
                     {
                         string id = reg.RegisterCoupang(p, null, log);

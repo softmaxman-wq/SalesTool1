@@ -2399,6 +2399,21 @@ namespace SalesTool
                     }
                 }
                 catch { }
+                // 쿠팡 사이트에서 가져온 번호가 등록에 못 쓰는 번호(중간 단계 등)면 쓸 수 있는 카테고리로 바꿈
+                try
+                {
+                    if (job.CoupangCat != null)
+                    {
+                        string leaf = (job.NaverCatName ?? job.CatPath ?? "").Split('>').Last().Trim();
+                        var fix = reg.FixCoupangCategory(job.CoupangCat, job.CoupangCatName, leaf, job.Name);
+                        if (fix != null)
+                        {
+                            step("쿠팡 카테고리 " + job.CoupangCat + "(" + job.CoupangCatName + ")는 등록할 수 없는 번호라 " + fix.Item1 + "(" + fix.Item2 + ")로 바꿈");
+                            job.CoupangCat = fix.Item1; job.CoupangCatName = fix.Item2;
+                        }
+                    }
+                }
+                catch { }
             });
         }
 
