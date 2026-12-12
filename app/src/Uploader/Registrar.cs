@@ -262,6 +262,10 @@ namespace ProductUploader
             body["saleEndedAt"] = "2099-12-31T00:00:00";
             body["requested"] = p.CoupangApprove;
 
+            // 상세 이미지: msgood 이미지 주소(mskorea3118.cafe24.com 등)는 쿠팡이 내려받지 못해 승인반려됨
+            // ("다운로드 할 수 없는 이미지", "대표이미지 경로가 잘못되어") → 네이버 이미지 서버에 올린 주소로 바꿔서 넘김
+            string coupangDetail = NaverDetail(p.DetailHtml, log);
+            coupangDetail = Regex.Replace(coupangDetail ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase);
             log("쿠팡 카테고리 필수 항목 확인 중...");
             var meta = CoupangMeta(Convert.ToString(body["displayCategoryCode"]));
             var mandatory = MandatoryAttributes(meta);
@@ -298,7 +302,7 @@ namespace ProductUploader
                     { "certificationType", p.HealthFunctional ? "PRESENTED_IN_DETAIL_PAGE" : "NOT_REQUIRED" }, { "certificationCode", "" } } };
                 item["contents"] = new object[] { new Dictionary<string, object> {
                     { "contentsType", "HTML" },
-                    { "contentDetails", new object[] { new Dictionary<string, object> { { "content", Regex.Replace(p.DetailHtml ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase) }, { "detailType", "TEXT" } } } } } };
+                    { "contentDetails", new object[] { new Dictionary<string, object> { { "content", coupangDetail }, { "detailType", "TEXT" } } } } } };
 
                 // 속성: 틀 상품의 속성값(유산균 종류 등)은 상품마다 달라서 가져오지 않음.
                 // 카테고리 필수 구매옵션 = 개당 캡슐/정·중량·용량 중 하나 + 수량 → 용량 단위를 보고 채움
@@ -399,6 +403,56 @@ namespace ProductUploader
             var d = Obj(res["data"]);
             if (d == null || Convert.ToString(d["autoCategorizationPredictionResultType"]) != "SUCCESS") return null;
             return Tuple.Create(Convert.ToString(d["predictedCategoryId"]), Convert.ToString(d["predictedCategoryName"]));
+        }
+
+        // 쿠팡 승인반려 상품 고치기: 상세·이미지에 쿠팡이 못 받는 주소(msgood cafe24)가 있으면 네이버 이미지 서버 주소로 바꿔 다시 저장
+        // 반려 상태가 아니면 null. approve 면 승인요청까지
+        public string FixRejectedCoupang(string sellerProductId, bool approve, Action<string> log)
+        {
+            if (coupang == null || naver == null) return null;
+            string path = "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/" + sellerProductId;
+            var data = Obj(Obj(json.DeserializeObject(coupang.Send("GET", path, null)))["data"]);
+            if (Convert.ToString(data["statusName"]) != "승인반려") return null;
+            int changed = 0;
+            var upCache = new Dictionary<string, string>();
+            foreach (var it in ((IEnumerable)data["items"]).Cast<Dictionary<string, object>>())
+            {
+                object v;
+                if (it.TryGetValue("contents", out v) && v is IEnumerable)
+                    foreach (var c in ((IEnumerable)v).Cast<Dictionary<string, object>>())
+                    {
+                        object cd;
+                        if (!c.TryGetValue("contentDetails", out cd) || !(cd is IEnumerable)) continue;
+                        foreach (var d in ((IEnumerable)cd).Cast<Dictionary<string, object>>())
+                        {
+                            string html = Convert.ToString(d.ContainsKey("content") ? d["content"] : "");
+                            if (!Regex.IsMatch(html, "cafe24\\.com", RegexOptions.IgnoreCase)) continue;
+                            string fixedHtml;
+                            if (!upCache.TryGetValue(html, out fixedHtml)) { fixedHtml = Regex.Replace(NaverDetail(html, log) ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase); upCache[html] = fixedHtml; }
+                            if (fixedHtml != html) { d["content"] = fixedHtml; changed++; }
+                        }
+                    }
+                if (it.TryGetValue("images", out v) && v is IEnumerable)
+                    foreach (var im in ((IEnumerable)v).Cast<Dictionary<string, object>>())
+                    {
+                        string src = Convert.ToString(im.ContainsKey("vendorPath") ? im["vendorPath"] : "");
+                        if (!Regex.IsMatch(src, "cafe24\\.com", RegexOptions.IgnoreCase)) continue;
+                        string nu;
+                        if (!upCache.TryGetValue(src, out nu))
+                        {
+                            nu = Regex.Match(NaverDetail("<img src=\"" + src + "\">", log) ?? "", "src=\"([^\"]+)\"").Groups[1].Value;
+                            upCache[src] = nu;
+                        }
+                        if (nu.Contains("pstatic.net")) { im["vendorPath"] = nu; im.Remove("cdnPath"); changed++; }
+                    }
+            }
+            if (changed == 0) return "바꿀 이미지 주소가 없음 (윙에서 반려 사유 확인 필요)";
+            foreach (var k in new[] { "trackingId", "statusName", "mdId", "mdName", "confirmationToken", "roleCode", "status" }) data.Remove(k);
+            data["requested"] = approve;
+            log("쿠팡 반려 상품 " + sellerProductId + " 이미지 주소 바꿔 다시 저장 중...");
+            var res = Obj(json.DeserializeObject(coupang.Send("PUT", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products", json.Serialize(data))));
+            if (Convert.ToString(res["code"]) != "SUCCESS") throw new Exception("쿠팡 수정 실패: " + res["message"]);
+            return "이미지 주소 " + changed + "곳 바꿔 다시 저장" + (approve ? " (승인요청 함)" : " (임시저장 - 윙에서 승인요청 필요)");
         }
 
         // 쿠팡 등록에 쓸 수 있는 카테고리 번호인지 (쿠팡 카테고리 유효성 검사 API)
@@ -523,6 +577,7 @@ namespace ProductUploader
         string NaverDetail(string html, Action<string> log)
         {
             if (string.IsNullOrEmpty(html)) return html;
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
             var srcs = Regex.Matches(html, "<img[^>]+src=[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase).Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
             foreach (var src in srcs)
             {

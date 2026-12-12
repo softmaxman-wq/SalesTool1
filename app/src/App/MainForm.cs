@@ -147,6 +147,7 @@ namespace SalesTool
             var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(4) };
             leftButtons.Controls.AddRange(new Control[] {
                 Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); }),
+                Btn("쿠팡 반려 고치기", async () => { await FixRejectedCoupang(true); }),
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
                 Btn("목록에서 지우기", RemoveSelected),
                 Btn("폴더 열기", () => { var j = Selected(); string d = j != null ? Store.JobDir(j.Code) : Store.JobsDir; Directory.CreateDirectory(d); Process.Start("explorer.exe", "\"" + d + "\""); }),
@@ -1811,6 +1812,8 @@ namespace SalesTool
                     if (done.Count > 0) Pump();
                     return J(new { message = "다시 만들기: " + (done.Count > 0 ? string.Join(",", done) : "없음") + (skip.Count > 0 ? " (건너뜀: " + string.Join(",", skip) + ")" : "") });
                 }
+                case "/api/fixrejected":
+                    return J(new { message = await FixRejectedCoupang(false) });
                 case "/api/continue":
                     if (paused) { paused = false; continueButton.Visible = false; Pump(); return J(new { message = "다시 시작했습니다" }); }
                     return J(new { message = "멈춘 작업이 없습니다" });
@@ -1876,6 +1879,55 @@ namespace SalesTool
             Status(sum); Phone(sum);
             if (ask) MessageBox.Show(this, sum + (skip.Count > 0 ? NL + NL + "건너뛴 상품:" + NL + string.Join(NL, skip.Take(15)) : "") + (part + fail > 0 ? NL + NL + "실패한 상품은 목록에서 골라 [실패한 계정만 재시도]를 누르세요." : ""), Text);
             return sum;
+        }
+
+        // 쿠팡 승인반려 상품: 상세 이미지 주소(msgood cafe24)를 쿠팡이 못 받아 반려된 것을 네이버 이미지 주소로 바꿔 다시 저장
+        bool fixRejectedBusy;
+        async Task<string> FixRejectedCoupang(bool ask)
+        {
+            if (fixRejectedBusy) return "이미 고치는 중입니다";
+            string NL = Environment.NewLine;
+            var targets = jobs.Where(j => j.Registered_Ids != null && j.Registered_Ids.Keys.Any(k => k.StartsWith("c"))).ToList();
+            if (targets.Count == 0) return "쿠팡에 올린 상품이 없습니다";
+            if (ask && MessageBox.Show(this, "쿠팡에 올린 상품 " + targets.Count + "개 중 승인반려된 것을 찾아, 상세 이미지 주소를 네이버 이미지 주소로 바꿔 다시 저장합니다." + NL +
+                    (set.CoupangApprove ? "다시 저장한 뒤 승인요청까지 합니다." : "다시 저장만 합니다 (윙에서 승인요청 필요).") + NL + NL + "진행할까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return "취소했습니다";
+            fixRejectedBusy = true;
+            int fixedN = 0, other = 0, fail = 0, n = 0;
+            var lines = new List<string>();
+            try
+            {
+                await Task.Run(() =>
+                {
+                    foreach (var j in targets)
+                    {
+                        n++;
+                        foreach (var kv in j.Registered_Ids.Where(k => k.Key.StartsWith("c")).ToList())
+                        {
+                            var m = System.Text.RegularExpressions.Regex.Match(kv.Value ?? "", @"\d{6,}");
+                            if (!m.Success) continue;
+                            string acc = kv.Key.Substring(1);
+                            Status("쿠팡 반려 확인 " + n + "/" + targets.Count + " · [" + j.Code + "] #" + acc);
+                            try
+                            {
+                                var reg = Accounts.Registrar(acc, set, false);
+                                if (reg == null) continue;
+                                string r = reg.FixRejectedCoupang(m.Value, set.CoupangApprove, x => Status("[" + j.Code + "] " + x));
+                                if (r == null) continue;
+                                if (r.StartsWith("이미지 주소")) fixedN++; else other++;
+                                lines.Add("[" + j.Code + "] #" + acc + " " + r);
+                                j.Results.Add("– #" + acc + " 쿠팡 승인반려: " + r);
+                                Store.SaveJob(j);
+                            }
+                            catch (Exception ex) { fail++; lines.Add("[" + j.Code + "] #" + acc + " 실패: " + Accounts.Mask(acc, ex.Message)); }
+                        }
+                    }
+                });
+            }
+            finally { fixRejectedBusy = false; }
+            string sum = "쿠팡 반려 고치기 끝: 고침 " + fixedN + "개" + (other > 0 ? " · 다른 사유 " + other + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "");
+            Status(sum); Phone(sum);
+            if (ask) MessageBox.Show(this, sum + (lines.Count > 0 ? NL + NL + string.Join(NL, lines.Take(25)) : NL + NL + "승인반려된 상품이 없습니다."), Text);
+            return sum + (lines.Count > 0 ? " / " + string.Join(" / ", lines.Take(25)) : "");
         }
 
         async Task RegisterCore(Job job, bool failedOnly = false)
