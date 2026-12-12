@@ -303,7 +303,12 @@ namespace ProductUploader
                 // 속성: 틀 상품의 속성값(유산균 종류 등)은 상품마다 달라서 가져오지 않음.
                 // 카테고리 필수 구매옵션 = 개당 캡슐/정·중량·용량 중 하나 + 수량 → 용량 단위를 보고 채움
                 var attrs = new List<object>();
-                foreach (var a in PurchaseAttributes(p.Volume, p.SourceName, o.Count, mandatory))
+                var purchase = PurchaseAttributes(p.Volume, p.SourceName, o.Count, mandatory).ToList();
+                // 쿠팡이 꼭 받는 개당 캡슐/정·중량·용량 중 하나를 못 찾으면 쿠팡에 보내기 전에 알아듣기 쉽게 알림
+                var need = new[] { "개당 캡슐/정", "개당 중량", "개당 용량" }.Where(mandatory.ContainsKey).ToList();
+                if (need.Count > 0 && !purchase.Cast<Dictionary<string, object>>().Any(a => need.Contains(Convert.ToString(a["attributeTypeName"]))))
+                    throw new Exception("쿠팡 필수 구매 옵션(" + string.Join("·", need) + ")을 상품명·용량·상세 글자에서 찾지 못했습니다. 검토 화면 '용량' 칸에 예) 60캡슐, 30포, 500g 처럼 넣고 다시 시도하세요.");
+                foreach (var a in purchase)
                     attrs.Add(a);
                 if (p.Facts != null)
                     foreach (var a in FilterAttributes(meta, p.Facts, o.Count))

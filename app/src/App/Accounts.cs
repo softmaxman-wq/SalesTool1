@@ -19,7 +19,12 @@ namespace SalesTool
             string name = job.Name ?? "";
             if (Regex.IsMatch(name + " " + (job.Volume ?? ""), @"\d+\s*(정|캡슐|알|포|회분)")) return name;
             var m = Regex.Match(job.OcrText ?? "", @"[xX×]\s*(\d{1,3})\s*(캡슐|정|포)");
-            return m.Success ? name + " " + m.Groups[1].Value + m.Groups[2].Value : name;
+            if (m.Success) return name + " " + m.Groups[1].Value + m.Groups[2].Value;
+            // "60캡슐", "총 90정" 처럼 x 없이 적힌 것: 상세 글자에서 가장 많이 나온 수 (1일 섭취량 '2캡슐' 같은 작은 수는 뺌)
+            var best = Regex.Matches(job.OcrText ?? "", @"(?<![\d.])(\d{2,3})\s*(캡슐|정|포)")
+                .Cast<Match>().Where(x => int.Parse(x.Groups[1].Value) >= 10)
+                .GroupBy(x => x.Groups[1].Value + x.Groups[2].Value).OrderByDescending(g => g.Count()).FirstOrDefault();
+            return best != null ? name + " " + best.Key : name;
         }
 
         public static string KeyFile { get { return MarketConfig.Locate(Store.Dir); } }
