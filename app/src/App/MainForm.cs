@@ -1099,6 +1099,7 @@ namespace SalesTool
                   "\n" + (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.") + "\n\n진행할까요?";
             if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
+            if (Accounts.IsBusy(job.Code)) { MessageBox.Show(this, "[" + job.Code + "] 은 지금 등록하는 중입니다 (검토 대기 전체 등록·휴대폰 등록). 끝난 뒤 결과를 보세요.", Text); return; }
             b.Enabled = false;
             resultLabel.Text = failedOnly ? "실패한 계정 재시도 중..." : "등록 중...";
             if (!failedOnly) job.Results.Clear();
@@ -1932,6 +1933,7 @@ namespace SalesTool
 
         async Task RegisterCore(Job job, bool failedOnly = false)
         {
+            if (Accounts.IsBusy(job.Code)) { Status("[" + job.Code + "] 은 지금 등록하는 중이라 건너뜀"); return; }
             if (current == job) ReadBack(job);
             if (!failedOnly) job.Results.Clear();
             else job.Results.RemoveAll(r => r.StartsWith("✖"));

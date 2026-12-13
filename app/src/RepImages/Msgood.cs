@@ -73,8 +73,12 @@ namespace RepImages
             int ki = html.IndexOf("keyImg", StringComparison.Ordinal);
             if (ki >= 0)
             {
-                var k = Regex.Match(html.Substring(ki, Math.Min(4000, html.Length - ki)), @"<img[^>]+?(?:data-src|src)=[""']([^""']+\.(?:jpg|jpeg|png|gif))[""']", RegexOptions.IgnoreCase);
+                var k = Regex.Match(html.Substring(ki, Math.Min(4000, html.Length - ki)), @"<img[^>]+?(?:data-src|src)=[""']([^""']+\.(?:jpg|jpeg|png|gif|webp)(?:\?[^""']*)?)[""']", RegexOptions.IgnoreCase);
                 if (k.Success) { string ku = k.Groups[1].Value; return ku.StartsWith("http") ? ku : ku.StartsWith("//") ? "https:" + ku : Base + (ku.StartsWith("/") ? "" : "/") + ku; }
+                // 맨 위 사진 칸은 있는데 사진 파일이 안 걸려 있음 (4242-2: .../files/goods/024001000/ 폴더 주소)
+                //  → 아래쪽 다른 상품 사진을 대신 쓰면 엉뚱한 대표이미지가 되므로 멈춤
+                if (Regex.IsMatch(html.Substring(ki, Math.Min(4000, html.Length - ki)), @"<img", RegexOptions.IgnoreCase))
+                    throw new Exception("msgood 대표 사진이 비어 있습니다 (사이트에 이 상품 사진 파일이 안 걸려 있음). 엠굿에 사진이 올라온 뒤 [다시 만들기] 하세요.");
             }
             var m = Regex.Match(html, @"(?:src|data-src)=[""']([^""']*/files/goods/[^""']+\.(?:jpg|jpeg|png|gif))[""']", RegexOptions.IgnoreCase);
             if (!m.Success) throw new Exception("msgood4u 상품 사진을 찾지 못했습니다.");

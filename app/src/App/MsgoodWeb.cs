@@ -224,7 +224,8 @@ namespace SalesTool
   const key = document.querySelector('.keyImg img, .DetailSwipe img');
   const isPic = u => /\.(jpe?g|png|gif|webp)(\?.*)?$/i.test(u || '');
   if (key && isPic(key.src)) main = key.src;
-  if (!main) for (const img of document.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.indexOf('/files/goods/') >= 0 && isPic(img.src)) { main = img.src; break; } }
+  // 맨 위 사진 칸에 사진 파일이 없으면(4242-2 폴더 주소) 아래쪽 다른 상품 사진을 쓰지 않음
+  if (!main && !key) for (const img of document.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.indexOf('/files/goods/') >= 0 && isPic(img.src)) { main = img.src; break; } }
   const detail = [...document.querySelectorAll('.detailImg.innerContent img')].map(i => i.src).filter(s => s);
   return {
     login: body.indexOf('로그아웃') >= 0,

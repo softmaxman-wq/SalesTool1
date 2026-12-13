@@ -74,8 +74,40 @@ namespace SalesTool
         }
 
         // 계정별로: 네이버 스토어 1개·2개 상품 + 쿠팡 옵션 상품 (failedOnly=true 시 실패한 항목만 재시도)
+        // 같은 상품을 동시에 두 번 등록하지 않게 (전체 등록 중에 같은 상품 등록 버튼·휴대폰 등록이 겹치면 두 번 올라감)
+        static readonly HashSet<string> busy = new HashSet<string>();
+        public static bool IsBusy(string code) { lock (busy) return busy.Contains(code ?? ""); }
+
         public static void Register(Job job, AppSettings set, Action<string> log, bool failedOnly = false)
         {
+            lock (busy) { if (!busy.Add(job.Code ?? "")) throw new Exception("이 상품은 지금 등록하는 중입니다 (두 번 올라가지 않게 멈춤)"); }
+            try { RegisterInner(job, set, log, failedOnly); }
+            finally { lock (busy) busy.Remove(job.Code ?? ""); }
+        }
+
+        static string KeyLabel(string key)
+        {
+            var m = Regex.Match(key ?? "", @"^n(\w+)_(\d+)$");
+            if (m.Success) return "#" + m.Groups[1].Value + " 스토어 " + m.Groups[2].Value + "개";
+            return key != null && key.StartsWith("c") ? "#" + key.Substring(1) + " 쿠팡" : key;
+        }
+
+        static void RegisterInner(Job job, AppSettings set, Action<string> log, bool failedOnly)
+        {
+            // 대표 사진이 초안 때와 다르면 멈춤: msgood 사진이 비어 있을 때 다른 상품 사진을 잡은 일 (4242-2)
+            if (!string.IsNullOrEmpty(job.Url) && Regex.IsMatch(job.MainImageUrl ?? "", @"\.(jpe?g|png|gif|webp)(\?.*)?$", RegexOptions.IgnoreCase))
+            {
+                string now = null;
+                try { string nm; now = RepImages.Msgood.MainImageUrl(job.Url, out nm); }
+                catch (Exception ex)
+                {
+                    if (ex.Message.Contains("대표 사진이 비어")) throw;
+                    log("msgood 대표 사진 다시 확인 실패 (그대로 진행): " + ex.Message);
+                }
+                Func<string, string> norm = u => Regex.Replace(u ?? "", "^https?://(www\\.)?", "", RegexOptions.IgnoreCase).ToLowerInvariant();
+                if (now != null && norm(now) != norm(job.MainImageUrl))
+                    throw new Exception("msgood 대표 사진이 초안 만들 때와 다릅니다 (초안: " + job.MainImageUrl + " / 지금: " + now + "). 다른 상품 사진으로 올라가지 않게 멈췄습니다. [다시 만들기] 후 등록하세요.");
+            }
             // 등록 직전에 msgood 안내를 다시 읽음: 초안 뒤에 '★쿠팡 등록 금지★'가 붙는 일이 있음 (4400-2)
             try
             {
@@ -109,8 +141,20 @@ namespace SalesTool
             }
             else
             {
+                // 다시 등록: 전에 올린 상품이 스토어·쿠팡에 아직 있으면 건너뛰고, 지운 것만 다시 올림 (같은 상품이 두 번 올라가던 문제 21374)
+                var old = new Dictionary<string, string>(job.Registered_Ids);
                 job.Results.Clear();
                 job.Registered_Ids.Clear();
+                foreach (var kv in old)
+                {
+                    bool isC = kv.Key.StartsWith("c");
+                    string acc = isC ? kv.Key.Substring(1) : Regex.Match(kv.Key, @"^n(\w+)_").Groups[1].Value;
+                    bool? alive = null;
+                    try { var r0 = Registrar(acc, set, false); if (r0 != null) alive = r0.StillListed(isC, kv.Value); } catch { }
+                    if (alive == false) { log(KeyLabel(kv.Key) + " 전 상품은 지워져 있어 다시 올립니다"); continue; }
+                    job.Registered_Ids[kv.Key] = kv.Value;
+                    job.Results.Add("✔ " + KeyLabel(kv.Key) + " 이미 올라가 있어 건너뜀: " + kv.Value + (alive == null ? " (있는지 확인 못 함 - 지웠다면 다시 등록)" : ""));
+                }
             }
 
             foreach (var plan in set.Accounts.Where(a => a.Use))
@@ -142,7 +186,7 @@ namespace SalesTool
                     string key = "n" + a + "_" + n;
                     string label = "#" + a + " 스토어 " + n + "개";
 
-                    if (failedOnly && job.Registered_Ids.ContainsKey(key)) continue;
+                    if (job.Registered_Ids.ContainsKey(key)) continue;
 
                     if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + (reg.HasNaverKey ? ": 네이버 틀 상품이 없습니다 ([설정] 탭 네이버 틀번호)" : ": 네이버 커머스 API 키가 없습니다 (api_keys.json)")); continue; }
                     string name; job.Names.TryGetValue(key, out name);
@@ -176,7 +220,7 @@ namespace SalesTool
                     string key = "c" + a;
                     string label = "#" + a + " 쿠팡 " + string.Join("·", counts) + "개";
 
-                    if (failedOnly && job.Registered_Ids.ContainsKey(key)) continue;
+                    if (job.Registered_Ids.ContainsKey(key)) continue;
 
                     if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (reg.HasCoupangKey ? ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)" : ": 쿠팡 API 키가 없습니다 (api_keys.json)")); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);

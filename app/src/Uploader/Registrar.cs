@@ -406,6 +406,40 @@ namespace ProductUploader
             return Tuple.Create(Convert.ToString(d["predictedCategoryId"]), Convert.ToString(d["predictedCategoryName"]));
         }
 
+        // 전에 올린 상품이 아직 있는지: true 있음 / false 지워짐·없음 / null 확인 못 함
+        public bool? StillListed(bool isCoupang, string idText)
+        {
+            try
+            {
+                if (isCoupang)
+                {
+                    if (coupang == null) return null;
+                    var m = Regex.Match(idText ?? "", @"\d{6,}");
+                    if (!m.Success) return null;
+                    var res = Obj(json.DeserializeObject(coupang.Send("GET", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/" + m.Value, null)));
+                    if (Convert.ToString(res["code"]) != "SUCCESS") return null;
+                    return Convert.ToString(Obj(res["data"])["statusName"]) != "상품삭제";
+                }
+                else
+                {
+                    if (naver == null) return null;
+                    var m = Regex.Match(idText ?? "", @"원상품번호\s*(\d+)");
+                    if (!m.Success) return null;
+                    var d = Obj(json.DeserializeObject(naver.Get("/v2/products/origin-products/" + m.Groups[1].Value)));
+                    var op = d.ContainsKey("originProduct") ? Obj(d["originProduct"]) : null;
+                    if (op == null) return null;
+                    return Convert.ToString(op["statusType"]) != "DELETE";
+                }
+            }
+            catch (ApiException ex)
+            {
+                string msg = ex.Message ?? "";
+                if (ex.Status == 404 || msg.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0 || msg.Contains("존재하지 않")) return false;
+                return null;
+            }
+            catch { return null; }
+        }
+
         // 쿠팡 승인반려 상품 고치기: 상세·이미지에 쿠팡이 못 받는 주소(msgood cafe24)가 있으면 네이버 이미지 서버 주소로 바꿔 다시 저장
         // 반려 상태가 아니면 null. approve 면 승인요청까지
         public string FixRejectedCoupang(string sellerProductId, bool approve, Action<string> log, string detailHtml = null)
