@@ -182,6 +182,18 @@ namespace SalesTool
             workHead.Controls.Add(new Label { AutoSize = true, Margin = new Padding(2, 6, 6, 0), Text = "작업 화면 (보안 확인이 나오면 여기서 풀어 주세요)", ForeColor = Color.FromArgb(30, 60, 120) });
             workHead.Controls.Add(bigButton);
             leftSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+            // 버튼이 많아 두 줄로 넘어가면 줄 수만큼 높이를 늘림 (36px 고정이면 둘째 줄 버튼이 가려져 안 보임)
+            EventHandler fitButtons = null;
+            fitButtons = (s, e) =>
+            {
+                if (leftButtons.Width <= 0) return;
+                int b0 = 0; foreach (Control x in leftButtons.Controls) if (x.Visible) b0 = Math.Max(b0, x.Bottom + x.Margin.Bottom);
+                int h = Math.Max(36, b0 + leftButtons.Padding.Bottom + 2);
+                if (Math.Abs(leftButtons.Height - h) > 1) leftButtons.Height = h;
+            };
+            leftButtons.SizeChanged += fitButtons; leftButtons.Layout += (s, e) => fitButtons(s, e);
+            leftButtons.ControlAdded += (s, e) => fitButtons(s, e);
+            foreach (Control c in leftButtons.Controls) c.VisibleChanged += fitButtons;
             leftSplit.Panel1.Controls.Add(list); leftSplit.Panel1.Controls.Add(listTabs); leftSplit.Panel1.Controls.Add(leftButtons);
             leftSplit.Panel2.Controls.Add(naverView); leftSplit.Panel2.Controls.Add(workHead);
             var left = new Panel { Dock = DockStyle.Fill };
