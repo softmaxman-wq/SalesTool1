@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Text;
@@ -40,7 +40,7 @@ namespace ProductUploader
             box = Regex.Replace(box, @"<!--.*?-->", "", RegexOptions.Singleline);
             p.Name = Text(Grab(box, @"<div class=""t2"">(.*?)</div>"));
             var notes = new List<string>();
-            foreach (Match m in Regex.Matches(box, @"<span class='f_blue'>(.*?)</span>", RegexOptions.Singleline))
+            foreach (Match m in Regex.Matches(box, @"<span class=['""]f_blue['""]>(.*?)</span>", RegexOptions.Singleline))
             {
                 string t = Text(m.Groups[1].Value);
                 if (t != null) notes.Add(t);

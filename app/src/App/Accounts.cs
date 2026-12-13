@@ -76,6 +76,26 @@ namespace SalesTool
         // 계정별로: 네이버 스토어 1개·2개 상품 + 쿠팡 옵션 상품 (failedOnly=true 시 실패한 항목만 재시도)
         public static void Register(Job job, AppSettings set, Action<string> log, bool failedOnly = false)
         {
+            // 등록 직전에 msgood 안내를 다시 읽음: 초안 뒤에 '★쿠팡 등록 금지★'가 붙는 일이 있음 (4400-2)
+            try
+            {
+                string url = job.Url ?? ExtraImages.Msgood.FindUrl(job.Code);
+                var fresh = ProductUploader.Msgood.Fetch(url);
+                if (fresh != null && !string.IsNullOrWhiteSpace(fresh.Name))
+                {
+                    bool was = job.CoupangBanned;
+                    job.Notice = fresh.Notice ?? "";
+                    if (job.CoupangBanned && !was) log("msgood 안내가 바뀜: " + job.Notice + " → 쿠팡에는 올리지 않습니다.");
+                }
+            }
+            catch (Exception ex) { log("msgood 안내 다시 읽기 실패 (전에 읽은 안내로 진행): " + ex.Message); }
+            // 묶음 상품 용량 ("30포x2박스" → 60포): 검토 화면에서 직접 고친 값은 그대로 둠
+            string vol = MsgoodWeb.VolumeFromName(job.Name);
+            if (vol.Length > 0 && vol != job.Volume && (job.Volume ?? "") == MsgoodWeb.NaiveVolume(job.Name))
+            {
+                log("용량을 묶음 기준으로 바꿈: " + job.Volume + " → " + vol);
+                job.Volume = vol;
+            }
             var facts = job.OcrText != null ? ProductFacts.Extract(job.OcrText, job.Name, job.Volume) : null;
             if (facts != null) facts.HealthFunctional = job.Health;   // 건강기능식품 여부는 검토 화면의 체크(엠굿 분류 기준)를 따름
             var extras = Pipeline.ExtraFiles(job);

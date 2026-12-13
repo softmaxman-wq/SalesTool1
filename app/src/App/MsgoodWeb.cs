@@ -427,8 +427,26 @@ namespace SalesTool
             job.DetailHtml = job.DetailUrls.Count > 0
                 ? string.Join("\r\n", job.DetailUrls.Select(u => "<img src=\"" + u + "\">"))
                 : "<img src=\"http://mskorea3118.cafe24.com/" + job.Code + ".jpg\">";
-            var vm = Regex.Match(job.Name, @"(\d+)\s*(정|캡슐|포|g|ml|환)", RegexOptions.RightToLeft | RegexOptions.IgnoreCase);
-            job.Volume = vm.Success ? vm.Value.Replace(" ", "") : "";
+            job.Volume = VolumeFromName(job.Name);
+        }
+
+        // 상품명 맨 뒤 용량 한 칸 ("…60정" → 60정)
+        public static string NaiveVolume(string name)
+        {
+            var vm = Regex.Match(name ?? "", @"(\d+)\s*(정|캡슐|포|g|ml|환)", RegexOptions.RightToLeft | RegexOptions.IgnoreCase);
+            return vm.Success ? vm.Value.Replace(" ", "") : "";
+        }
+
+        // 묶음 상품은 곱한 용량: "30포x2박스" → 60포, "60정 3개" → 180정 (4400-2가 30포로 올라간 문제)
+        public static string VolumeFromName(string name)
+        {
+            var bm = Regex.Match(name ?? "", @"(\d+)\s*(정|캡슐|포|g|ml|환)\s*[xX×*]?\s*(\d{1,2})\s*(박스|개입|개|통|병|입|세트|팩|봉|box)(?!월)", RegexOptions.RightToLeft | RegexOptions.IgnoreCase);
+            if (bm.Success)
+            {
+                int n = int.Parse(bm.Groups[3].Value);
+                if (n >= 2 && n <= 20) return (long.Parse(bm.Groups[1].Value) * n) + bm.Groups[2].Value;
+            }
+            return NaiveVolume(name);
         }
 
         // 이미지 주소가 실제로 열리는지 (404·연결 실패면 false). HEAD를 막는 서버면 앞부분만 받아 봄
