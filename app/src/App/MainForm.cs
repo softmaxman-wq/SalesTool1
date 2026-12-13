@@ -1848,11 +1848,12 @@ namespace SalesTool
         }
 
         // 등록 전 확인 (검토 화면과 같은 기준)
-        List<string> RegisterProblems(Job job)
+        // again: 등록 완료 상품 다시 등록 (이미 등록했음은 문제로 보지 않음)
+        List<string> RegisterProblems(Job job, bool again = false)
         {
             var errors = new List<string>();
             if (job.Status == "대기" || job.Status == "진행 중") errors.Add("아직 만드는 중입니다");
-            if (job.Status == "등록 완료") errors.Add("이미 등록했습니다");
+            if (job.Status == "등록 완료" && !again) errors.Add("이미 등록했습니다");
             foreach (var kv in job.Names)
             {
                 if (kv.Value.Length == 0) errors.Add(Naming.NameLabel(kv.Key) + " 상품명이 비었습니다");
@@ -1916,8 +1917,8 @@ namespace SalesTool
             var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
             var done = jobs.Where(j => j.Status == "등록 완료").OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
             if (done.Count == 0) { if (ask) MessageBox.Show(this, "등록 완료 상품이 없습니다.", Text); return "등록 완료 상품이 없습니다"; }
-            var ready = done.Where(j => RegisterProblems(j).Count == 0).ToList();
-            var skip = done.Where(j => RegisterProblems(j).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j))).ToList();
+            var ready = done.Where(j => RegisterProblems(j, true).Count == 0).ToList();
+            var skip = done.Where(j => RegisterProblems(j, true).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j, true))).ToList();
             if (ask)
             {
                 var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
