@@ -29,6 +29,11 @@ namespace SalesTool
         Label todayLabel, statusLabel;
         ComboBox orderBox;
         ListView list;
+        // 왼쪽 목록 보기: 작업 중(대기·검토·오류…) / 등록 완료 — 등록 완료 상품이 쌓여도 작업 목록이 길어지지 않게
+        TabControl listTabs;
+        TabPage workListTab, doneListTab;
+        Button registerAllReviewButton, reRegisterDoneButton;
+        bool ShowingDone { get { return listTabs != null && listTabs.SelectedTab == doneListTab; } }
         TabControl tabs;
         TabPage reviewTab, msgoodTab, settingsTab, learnTab, stockTab;
         TextBox stockLog;
@@ -144,9 +149,16 @@ namespace SalesTool
             list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
             list.Columns.Add("상품번호", 70); list.Columns.Add("상태", 140); list.Columns.Add("상품명", 260);
             list.SelectedIndexChanged += (s, e) => { if (refreshingList || list.SelectedItems.Count == 0) return; var sj = (Job)list.SelectedItems[0].Tag; if (sj != current || review.Controls.Count == 0) ShowJob(sj); };
+            listTabs = new TabControl { Dock = DockStyle.Top, Height = 24 };
+            workListTab = new TabPage("작업 중"); doneListTab = new TabPage("등록 완료");
+            listTabs.TabPages.AddRange(new[] { workListTab, doneListTab });
+            listTabs.SelectedIndexChanged += (s, e) => { RefreshList(); UpdateListButtons(); };
             var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(4) };
+            registerAllReviewButton = Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); });
+            reRegisterDoneButton = Btn("등록 완료 전체 다시 등록", async () => { await ReRegisterAllDone(true); });
+            reRegisterDoneButton.Visible = false;
             leftButtons.Controls.AddRange(new Control[] {
-                Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); }),
+                registerAllReviewButton, reRegisterDoneButton,
                 Btn("쿠팡 반려 고치기", async () => { await FixRejectedCoupang(true); }),
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
                 Btn("목록에서 지우기", RemoveSelected),
@@ -170,7 +182,7 @@ namespace SalesTool
             workHead.Controls.Add(new Label { AutoSize = true, Margin = new Padding(2, 6, 6, 0), Text = "작업 화면 (보안 확인이 나오면 여기서 풀어 주세요)", ForeColor = Color.FromArgb(30, 60, 120) });
             workHead.Controls.Add(bigButton);
             leftSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
-            leftSplit.Panel1.Controls.Add(list); leftSplit.Panel1.Controls.Add(leftButtons);
+            leftSplit.Panel1.Controls.Add(list); leftSplit.Panel1.Controls.Add(listTabs); leftSplit.Panel1.Controls.Add(leftButtons);
             leftSplit.Panel2.Controls.Add(naverView); leftSplit.Panel2.Controls.Add(workHead);
             var left = new Panel { Dock = DockStyle.Fill };
             left.Controls.Add(leftSplit);
@@ -545,14 +557,25 @@ namespace SalesTool
         {
             list.BeginUpdate();
             list.Items.Clear();
+            int doneN = jobs.Count(x => x.Status == "등록 완료");
+            if (listTabs != null) { workListTab.Text = "작업 중 (" + (jobs.Count - doneN) + ")"; doneListTab.Text = "등록 완료 (" + doneN + ")"; }
+            bool showDone = ShowingDone;
             foreach (var j in jobs)
             {
+                if ((j.Status == "등록 완료") != showDone) continue;
                 var it = new ListViewItem(new[] { j.Code, StatusText(j), j.Title }) { Tag = j };
                 it.ForeColor = j.Status == "오류" ? Color.Firebrick : j.Status == "등록 완료" ? Color.SeaGreen : j.Status == "검토 대기" ? Color.RoyalBlue : Color.Black;
                 list.Items.Add(it);
                 if (j == sel) it.Selected = true;
             }
             list.EndUpdate();
+        }
+
+        void UpdateListButtons()
+        {
+            if (registerAllReviewButton == null) return;
+            registerAllReviewButton.Visible = !ShowingDone;
+            reRegisterDoneButton.Visible = ShowingDone;
         }
 
         void UpdateRow(Job j)
@@ -1757,6 +1780,8 @@ namespace SalesTool
                 }
                 case "/api/registerall":
                     return J(new { message = await RegisterAllReview(false) });
+                case "/api/reregisterdone":
+                    return J(new { message = await ReRegisterAllDone(false) });
                 case "/api/save_names":
                 {
                     var j = find(arg("code")); if (j == null) return MobileResponse.Error(404, "상품이 목록에 없습니다");
@@ -1844,7 +1869,7 @@ namespace SalesTool
         bool registerAllBusy;
         async Task<string> RegisterAllReview(bool ask)
         {
-            if (registerAllBusy) { Status("검토 대기 전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
+            if (registerAllBusy || reRegisterBusy) { Status("전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
             var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
             var review = jobs.Where(j => j.Status == "검토 대기").OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
             var ready = review.Where(j => RegisterProblems(j).Count == 0).ToList();
@@ -1879,6 +1904,53 @@ namespace SalesTool
             string sum = "검토 대기 전체 등록 끝: 완료 " + done + "개" + (part > 0 ? " · 일부 실패 " + part + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "") + (skip.Count > 0 ? " · 건너뜀 " + skip.Count + "개" : "");
             Status(sum); Phone(sum);
             if (ask) MessageBox.Show(this, sum + (skip.Count > 0 ? NL + NL + "건너뛴 상품:" + NL + string.Join(NL, skip.Take(15)) : "") + (part + fail > 0 ? NL + NL + "실패한 상품은 목록에서 골라 [실패한 계정만 재시도]를 누르세요." : ""), Text);
+            return sum;
+        }
+
+        // 등록 완료 상품 전체 다시 등록: 상품마다 전에 올린 스토어·쿠팡 상품이 아직 있으면 건너뛰고, 지운 것만 다시 올림
+        bool reRegisterBusy;
+        async Task<string> ReRegisterAllDone(bool ask)
+        {
+            if (reRegisterBusy || registerAllBusy) { Status("전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
+            string NL = Environment.NewLine;
+            var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
+            var done = jobs.Where(j => j.Status == "등록 완료").OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
+            if (done.Count == 0) { if (ask) MessageBox.Show(this, "등록 완료 상품이 없습니다.", Text); return "등록 완료 상품이 없습니다"; }
+            var ready = done.Where(j => RegisterProblems(j).Count == 0).ToList();
+            var skip = done.Where(j => RegisterProblems(j).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j))).ToList();
+            if (ask)
+            {
+                var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
+                string msg = "등록 완료 " + done.Count + "개 중 " + ready.Count + "개를 " + string.Join(", ", accs) + " 계정에 다시 등록합니다." + NL + NL +
+                    "· 상품마다 전에 올린 스토어·쿠팡 상품이 아직 있는지 먼저 확인합니다." + NL +
+                    "  아직 있으면(쿠팡 검토중 포함) 건너뛰고, 지운 것만 다시 올립니다." + NL +
+                    "· 엠굿 '쿠팡 등록 금지'·묶음 용량·대표 사진도 다시 확인합니다." + NL +
+                    (set.NaverSell ? "· 네이버는 판매중으로 올라갑니다." : "· 네이버는 등록 후 판매중지로 보관합니다.") + NL +
+                    (set.CoupangApprove ? "· 쿠팡은 승인요청까지 합니다." : "· 쿠팡은 임시저장만 합니다.") +
+                    (skip.Count > 0 ? NL + NL + "등록 못 해서 건너뛸 상품 " + skip.Count + "개:" + NL + string.Join(NL, skip.Take(15)) + (skip.Count > 15 ? NL + "…" : "") : "");
+                if (ready.Count == 0) { MessageBox.Show(this, msg, Text); return "다시 등록할 수 있는 상품이 없습니다"; }
+                if (MessageBox.Show(this, msg + NL + NL + "진행할까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return "취소했습니다";
+            }
+            if (ready.Count == 0) return "다시 등록할 수 있는 상품이 없습니다 (건너뜀 " + skip.Count + "개)";
+            reRegisterBusy = true;
+            int again = 0, kept = 0, part = 0, fail = 0, n = 0;
+            try
+            {
+                foreach (var j in ready)
+                {
+                    n++;
+                    if (j.Status != "등록 완료") continue;
+                    Status("등록 완료 전체 다시 등록 " + n + "/" + ready.Count + " · [" + j.Code + "] " + j.Name);
+                    await RegisterCore(j);
+                    bool newOne = j.Results.Any(r => r.StartsWith("✔") && !r.Contains("이미 올라가 있어 건너뜀"));
+                    if (j.Status == "등록 완료") { if (newOne) again++; else kept++; }
+                    else if (j.Status == "일부 실패") part++; else fail++;
+                }
+            }
+            finally { reRegisterBusy = false; }
+            string sum = "등록 완료 전체 다시 등록 끝: 다시 올림 " + again + "개 · 아직 올라가 있어 건너뜀 " + kept + "개" + (part > 0 ? " · 일부 실패 " + part + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "") + (skip.Count > 0 ? " · 등록 못 함 " + skip.Count + "개" : "");
+            Status(sum); Phone(sum);
+            if (ask) MessageBox.Show(this, sum + (part + fail > 0 ? NL + NL + "실패한 상품은 [작업 중] 목록에 있습니다. 골라서 결과를 확인하세요." : ""), Text);
             return sum;
         }
 
