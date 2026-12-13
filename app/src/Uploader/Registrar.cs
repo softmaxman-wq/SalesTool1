@@ -264,8 +264,8 @@ namespace ProductUploader
 
             // 상세 이미지: msgood 이미지 주소(mskorea3118.cafe24.com 등)는 쿠팡이 내려받지 못해 승인반려됨
             // ("다운로드 할 수 없는 이미지", "대표이미지 경로가 잘못되어") → 네이버 이미지 서버에 올린 주소로 바꿔서 넘김
-            string coupangDetail = NaverDetail(p.DetailHtml, log);
-            coupangDetail = Regex.Replace(coupangDetail ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase);
+            // 못 올린 사진이 하나라도 남으면 등록하지 않음 (보내면 반려됨)
+            string coupangDetail = CoupangDetail(p.DetailHtml, log);
             log("쿠팡 카테고리 필수 항목 확인 중...");
             var meta = CoupangMeta(Convert.ToString(body["displayCategoryCode"]));
             var mandatory = MandatoryAttributes(meta);
@@ -321,6 +321,7 @@ namespace ProductUploader
                 items.Add(item);
             }
             body["items"] = items;
+            CheckCoupangImages(urlOf.Values, coupangDetail, log);
 
             log("쿠팡 상품 등록 중... (" + p.CoupangName + ")");
             var res = Obj(json.DeserializeObject(coupang.Send("POST", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products", json.Serialize(body))));
@@ -417,7 +418,7 @@ namespace ProductUploader
             string newContent = null;
             if (!string.IsNullOrWhiteSpace(detailHtml))
             {
-                newContent = Regex.Replace(NaverDetail(detailHtml, log) ?? "", "src=([\"'])http://", "src=$1https://", RegexOptions.IgnoreCase);
+                try { newContent = CoupangDetail(detailHtml, log); } catch (Exception ex) { return ex.Message; }
                 if (!newContent.Contains("pstatic.net")) return "상세 사진을 네이버 이미지 서버에 올리지 못함 (네이버 키 확인)";
             }
             int changed = 0;
@@ -612,6 +613,114 @@ namespace ProductUploader
                 html = html.Replace(src, url);
             }
             return html;
+        }
+
+        // ── 쿠팡 상세: 모든 사진을 네이버 이미지 서버(pstatic)에 올린 주소로만 채움
+        // 쿠팡 승인반려 "다운로드 할 수 없는 이미지 / 대표이미지 경로가 잘못되어" 막기
+        //  - msgood(cafe24) 주소는 쿠팡이 못 받음 → 하나라도 못 올리면 등록하지 않고 알림
+        //  - 너무 긴 사진(860×20000 등)은 3000px씩 잘라 올림, 10MB 넘는 사진은 다시 압축, png·gif도 jpg로 바꿈
+        public string CoupangDetail(string html, Action<string> log)
+        {
+            if (string.IsNullOrWhiteSpace(html)) throw new Exception("쿠팡 상세 사진이 없습니다 (msgood 상세 이미지를 못 읽음)");
+            if (naver == null) throw new Exception("쿠팡 상세 사진은 네이버 이미지 서버에 올려서 넘기므로 네이버 커머스 API 키가 필요합니다");
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            var tags = Regex.Matches(html, "<img[^>]+src=[\"']([^\"']+)[\"'][^>]*>", RegexOptions.IgnoreCase).Cast<Match>().ToList();
+            if (tags.Count == 0) throw new Exception("쿠팡 상세에 사진이 없습니다");
+            var parts = new List<string>();
+            var failed = new List<string>();
+            foreach (var t in tags)
+            {
+                string src = t.Groups[1].Value;
+                if (src.Contains("pstatic.net")) { parts.Add("<img src=\"" + Regex.Replace(src, "^http://", "https://") + "\">"); continue; }
+                string url = Regex.Replace(src, "^http://", "https://", RegexOptions.IgnoreCase);
+                var tmps = new List<string>();
+                try
+                {
+                    string raw = Path.Combine(Path.GetTempPath(), "cd_" + Guid.NewGuid().ToString("N"));
+                    tmps.Add(raw);
+                    try { using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, raw); }
+                    catch { using (var wc = new System.Net.WebClient()) wc.DownloadFile(src, raw); }
+                    var pieces = SliceForCoupang(raw);
+                    tmps.AddRange(pieces);
+                    var up = naver.UploadImages(pieces);
+                    if (up.Count != pieces.Count || up.Any(u => string.IsNullOrEmpty(u) || !u.Contains("pstatic.net"))) throw new Exception("네이버 이미지 서버가 주소를 주지 않음");
+                    foreach (var u in up) parts.Add("<img src=\"" + Regex.Replace(u, "^http://", "https://") + "\">");
+                    log("쿠팡 상세 사진을 네이버 서버에 올림" + (pieces.Count > 1 ? " (긴 사진 " + pieces.Count + "장으로 나눔)" : ""));
+                }
+                catch (Exception ex) { failed.Add(src + " (" + ex.Message + ")"); }
+                finally { foreach (var f in tmps) try { File.Delete(f); } catch { } }
+            }
+            // 일부만 실패: 없는 사진(404 등)은 빼고 진행. 전부 실패면 등록 안 함
+            if (parts.Count == 0) throw new Exception("쿠팡 상세 사진을 하나도 네이버 서버에 올리지 못해 쿠팡 등록을 멈췄습니다 (보내면 승인반려됨): " + string.Join(", ", failed));
+            if (failed.Count > 0) log("쿠팡 상세에서 못 올린 사진 " + failed.Count + "장은 빼고 넣음: " + string.Join(", ", failed));
+            // 잘라 올린 사진 사이에 틈이 안 생기게 이어 붙임
+            return "<div style=\"font-size:0;line-height:0;text-align:center\">" + string.Join("", parts.Select(x => x.Replace("\">", "\" style=\"display:block;margin:0 auto;max-width:100%\">"))) + "</div>";
+        }
+
+        // 쿠팡용 사진 다듬기: jpg로, 세로 3000px 넘으면 잘라서, 장마다 9MB 아래로
+        static List<string> SliceForCoupang(string file)
+        {
+            var outFiles = new List<string>();
+            using (var img = System.Drawing.Image.FromFile(file))
+            {
+                int w = img.Width, h = img.Height;
+                if (w < 100 || h < 50) throw new Exception("사진이 너무 작음 " + w + "x" + h);
+                double scale = w > 1000 ? 1000.0 / w : 1.0;          // 쿠팡 상세 권장 폭(780~1000)보다 넓으면 줄임
+                int nw = (int)Math.Round(w * scale);
+                int sliceH = (int)Math.Floor(3000 / scale);         // 원본 기준 자를 높이
+                for (int y = 0; y < h; y += sliceH)
+                {
+                    int ch = Math.Min(sliceH, h - y);
+                    if (ch < 20 && y > 0) break;
+                    int nh = Math.Max(1, (int)Math.Round(ch * scale));
+                    using (var bmp = new System.Drawing.Bitmap(nw, nh))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(bmp))
+                        {
+                            g.Clear(System.Drawing.Color.White);
+                            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(img, new System.Drawing.Rectangle(0, 0, nw, nh), new System.Drawing.Rectangle(0, y, w, ch), System.Drawing.GraphicsUnit.Pixel);
+                        }
+                        string f = Path.Combine(Path.GetTempPath(), "cd_" + Guid.NewGuid().ToString("N") + ".jpg");
+                        var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                        foreach (long q in new long[] { 90, 80, 70, 60 })
+                        {
+                            using (var ep = new System.Drawing.Imaging.EncoderParameters(1))
+                            {
+                                ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q);
+                                bmp.Save(f, codec, ep);
+                            }
+                            if (new FileInfo(f).Length < 9 * 1024 * 1024) break;
+                        }
+                        outFiles.Add(f);
+                    }
+                }
+            }
+            return outFiles;
+        }
+
+        // 보내기 전 마지막 확인: 대표·추가·상세 사진 주소가 모두 네이버 서버(https)이고 실제로 열리는지
+        public static void CheckCoupangImages(IEnumerable<string> imageUrls, string detail, Action<string> log)
+        {
+            var all = imageUrls.Concat(Regex.Matches(detail ?? "", "src=[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase).Cast<Match>().Select(m => m.Groups[1].Value)).Distinct().ToList();
+            var bad = all.Where(u => !Regex.IsMatch(u ?? "", @"^https?://[^/]*pstatic\.net/", RegexOptions.IgnoreCase)).ToList();
+            if (bad.Count > 0) throw new Exception("쿠팡이 받지 못하는 사진 주소가 있어 등록을 멈췄습니다 (보내면 승인반려됨): " + string.Join(", ", bad.Take(3)));
+            foreach (var u in all)
+            {
+                bool ok = false;
+                for (int t = 0; t < 3 && !ok; t++)
+                {
+                    try
+                    {
+                        var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(u);
+                        req.Method = "GET"; req.AddRange(0, 1023); req.Timeout = 15000; req.UserAgent = "Mozilla/5.0";
+                        using (var r = (System.Net.HttpWebResponse)req.GetResponse()) ok = (int)r.StatusCode < 400 && (r.ContentType ?? "").StartsWith("image");
+                    }
+                    catch { System.Threading.Thread.Sleep(1500); }
+                }
+                if (!ok) throw new Exception("올린 사진이 열리지 않아 쿠팡 등록을 멈췄습니다 (잠시 뒤 다시 시도): " + u);
+            }
+            log("쿠팡 사진 " + all.Count + "장 주소 확인 끝");
         }
 
         // ── 네이버 상품속성
