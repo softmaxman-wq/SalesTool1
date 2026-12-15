@@ -238,7 +238,8 @@ namespace ProductUploader
             if (naver == null) throw new Exception("쿠팡 대표이미지는 네이버 이미지 서버에 올려서 넘기므로, 이 계정의 네이버 커머스 API 키가 필요합니다 (api_keys.json)");
             log("쿠팡 옵션 이미지 올리는 중...");
             var files = p.CoupangOptions.Select(o => o.ImageFile).Concat(p.ExtraImages).Distinct().ToList();
-            var urls = naver.UploadImages(files);
+            var urls = new List<string>();
+            for (int k = 0; k < files.Count; k += 10) urls.AddRange(naver.UploadImages(files.Skip(k).Take(10).ToList()));
             var urlOf = files.Zip(urls, (f, u) => new { f, u }).ToDictionary(x => x.f, x => x.u);
 
             var body = new Dictionary<string, object>();
@@ -676,7 +677,9 @@ namespace ProductUploader
                     catch { using (var wc = new System.Net.WebClient()) wc.DownloadFile(src, raw); }
                     var pieces = SliceForCoupang(raw);
                     tmps.AddRange(pieces);
-                    var up = naver.UploadImages(pieces);
+                    // 네이버 이미지 서버는 한 번에 10장까지만 받음 → 10장씩 나눠 올림 (22267: 긴 사진이 11장 넘게 잘림)
+                    var up = new List<string>();
+                    for (int k = 0; k < pieces.Count; k += 10) up.AddRange(naver.UploadImages(pieces.Skip(k).Take(10).ToList()));
                     if (up.Count != pieces.Count || up.Any(u => string.IsNullOrEmpty(u) || !u.Contains("pstatic.net"))) throw new Exception("네이버 이미지 서버가 주소를 주지 않음");
                     foreach (var u in up) parts.Add("<img src=\"" + Regex.Replace(u, "^http://", "https://") + "\">");
                     log("쿠팡 상세 사진을 네이버 서버에 올림" + (pieces.Count > 1 ? " (긴 사진 " + pieces.Count + "장으로 나눔)" : ""));
