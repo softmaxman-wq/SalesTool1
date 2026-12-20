@@ -64,19 +64,53 @@ namespace ProductUploader
             this.coupang = coupang;
         }
 
+        // 틀 상품은 마켓마다 따로 불러옴: 네이버 틀이 지워져도 쿠팡은 등록되게 (장대표 PC #1 네이버 틀 404)
+        public string NaverTemplateError, CoupangTemplateError;
         public void LoadTemplates(string naverChannelNo, string coupangProductId)
         {
             if (naver != null && !string.IsNullOrWhiteSpace(naverChannelNo))
             {
-                naverTemplate = Obj(json.DeserializeObject(naver.Get("/v2/products/channel-products/" + naverChannelNo.Trim())));
-                NaverTemplateName = (string)Obj(naverTemplate["originProduct"])["name"];
+                try
+                {
+                    naverTemplate = Obj(json.DeserializeObject(naver.Get("/v2/products/channel-products/" + naverChannelNo.Trim())));
+                    NaverTemplateName = (string)Obj(naverTemplate["originProduct"])["name"];
+                }
+                catch (Exception ex)
+                {
+                    naverTemplate = null;
+                    NaverTemplateError = IsNotFound(ex)
+                        ? "네이버 틀 상품(스마트스토어 상품번호 " + naverChannelNo.Trim() + ")이 스토어에 없습니다 (지워졌을 수 있음). [설정] 탭의 네이버 틀번호를 지금 스토어에 있는 상품의 '스마트스토어 상품번호'로 바꾸세요"
+                        : "네이버 틀 상품 불러오기 실패: " + ex.Message;
+                }
             }
             if (coupang != null && !string.IsNullOrWhiteSpace(coupangProductId))
             {
-                var res = Obj(json.DeserializeObject(coupang.Send("GET", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/" + coupangProductId.Trim(), null)));
-                coupangTemplate = Obj(res["data"]);
-                CoupangTemplateName = (string)coupangTemplate["displayProductName"];
+                try
+                {
+                    var res = Obj(json.DeserializeObject(coupang.Send("GET", "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/" + coupangProductId.Trim(), null)));
+                    coupangTemplate = Obj(res["data"]);
+                    CoupangTemplateName = (string)coupangTemplate["displayProductName"];
+                    if (Convert.ToString(coupangTemplate["statusName"]) == "상품삭제")
+                    {
+                        coupangTemplate = null;
+                        CoupangTemplateError = "쿠팡 틀 상품(등록상품 ID " + coupangProductId.Trim() + ")이 삭제된 상품입니다. [설정] 탭의 쿠팡 틀번호를 지금 윙에 있는 상품의 등록상품 ID로 바꾸세요";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    coupangTemplate = null;
+                    CoupangTemplateError = IsNotFound(ex)
+                        ? "쿠팡 틀 상품(등록상품 ID " + coupangProductId.Trim() + ")이 윙에 없습니다 (지워졌을 수 있음). [설정] 탭의 쿠팡 틀번호를 지금 윙에 있는 상품의 등록상품 ID로 바꾸세요"
+                        : "쿠팡 틀 상품 불러오기 실패: " + ex.Message;
+                }
             }
+        }
+
+        static bool IsNotFound(Exception ex)
+        {
+            var api = ex as ApiException;
+            string m = (api != null ? api.Body : "") + " " + ex.Message;
+            return (api != null && api.Status == 404) || m.Contains("NOT_FOUND") || m.Contains("존재하지 않") || m.Contains("data not found") || m.Contains("retrieving data for product");
         }
 
         public bool HasNaverTemplate { get { return naverTemplate != null; } }

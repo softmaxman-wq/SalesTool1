@@ -56,7 +56,8 @@ namespace SalesTool
                 var plan = set.Accounts.First(a => a.Id == id);
                 r.LoadTemplates(c.HasNaver ? plan.NaverTemplate : null, c.HasCoupang ? plan.CoupangTemplate : null);
             }
-            cache[k] = r;
+            // 틀을 못 불러왔으면 기억하지 않음 (틀번호를 고치거나 인터넷이 돌아오면 다음 등록 때 다시 불러옴)
+            if (r.NaverTemplateError == null && r.CoupangTemplateError == null) cache[k] = r;
             return r;
         }
 
@@ -224,7 +225,7 @@ namespace SalesTool
 
                     if (job.Registered_Ids.ContainsKey(key)) continue;
 
-                    if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + (reg.HasNaverKey ? ": 네이버 틀 상품이 없습니다 ([설정] 탭 네이버 틀번호)" : ": 네이버 커머스 API 키가 없습니다 (api_keys.json)")); continue; }
+                    if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + (!reg.HasNaverKey ? ": 네이버 커머스 API 키가 없습니다 (api_keys.json)" : reg.NaverTemplateError != null ? ": " + Mask(a, reg.NaverTemplateError) : ": 네이버 틀 상품이 없습니다 ([설정] 탭 네이버 틀번호)")); continue; }
                     string name; job.Names.TryGetValue(key, out name);
                     name = CleanName(job, key, name, label, log);
                     var item = new NaverItem
@@ -259,7 +260,7 @@ namespace SalesTool
 
                     if (job.Registered_Ids.ContainsKey(key)) continue;
 
-                    if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (reg.HasCoupangKey ? ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)" : ": 쿠팡 API 키가 없습니다 (api_keys.json)")); continue; }
+                    if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (!reg.HasCoupangKey ? ": 쿠팡 API 키가 없습니다 (api_keys.json)" : reg.CoupangTemplateError != null ? ": " + Mask(a, reg.CoupangTemplateError) : ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)")); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);
                     cname = CleanName(job, key, cname, label, log);
                     p.CoupangName = cname;
