@@ -33,7 +33,7 @@ namespace SalesTool
 
     public static class FrameRules
     {
-        const int Ver = 5;
+        const int Ver = 7;   // 6: EPA·DHA 숫자 앞에 쉼표·점이 붙은 조각('1,100'이 ',100'으로 읽힘)은 안 씀
         public static string FilePath { get { return Path.Combine(Store.Dir, "frame_rules.json"); } }
         static FrameRuleBook book;
         static readonly object gate = new object();
@@ -129,8 +129,8 @@ namespace SalesTool
             b.Kinds.AddRange(new[] {
                 K("유산균|프로바이오틱스|락토바실러스|비피더스|probiotic", "유산균"),   // 숫자: 보장·함유 억 CFU, 종 수 (따로 처리)
                 K("크릴", "크릴오일", @"인지질\D{0,6}(\d{2})\s*%", "", "인지질 {n}%"),
-                K("rTG|알티지", "rTG 오메가3", @"(?:EPA|DHA)[^\d]{0,15}(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
-                K("오메가|omega|피쉬오일|어유", "오메가3", @"(?:EPA|DHA)[^\d]{0,15}(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
+                K("rTG|알티지", "rTG 오메가3", @"(?:EPA|DHA)[^\d]{0,15}(?<![\d,;])(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
+                K("오메가|omega|피쉬오일|어유", "오메가3", @"(?:EPA|DHA)[^\d]{0,15}(?<![\d,;])(\d[\d,]{2,})\s*mg", "", "EPA·DHA {n}mg"),
                 K("홍화씨", "홍화씨유"), K("아마씨", "아마씨유"), K("달맞이|감마리놀렌", "감마리놀렌산"),
                 K(@"비타민\s*D|vitamin\s*D", "비타민D", @"(\d[\d,]{2,})\s*IU", "비타민D {n}IU"),
                 K(@"비타민\s*C|vitamin\s*C", "비타민C", @"(\d[\d,]{2,})\s*mg", "비타민C {n}mg"),

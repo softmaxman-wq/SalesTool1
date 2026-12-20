@@ -109,6 +109,20 @@ namespace SalesTool
             return null;
         }
 
+        // 시작 단어가 상품명 맨 앞 낱말(브랜드 자리, 예: "네츄럴메이드 플랙씨드앤햄프씨드")과 같으면 띠에 브랜드가 들어가므로
+        //  상품 종류 말(TypeWord)로 바꿈. 종류 말이 없으면 상품명 두 번째 낱말에서 숫자·단위를 뗀 것 (5181)
+        public static string NotBrand(string name, string seed, string typeWord)
+        {
+            var words = Regex.Split((name ?? "").Trim(), @"\s+").Where(w => w != "").ToList();
+            string core = Regex.Replace(seed ?? "", @"\s*(캡슐|분말|정제|정|포|스틱|젤리|구미|환|액|병)$", "").Trim();
+            if (words.Count < 2 || core == "" || core.Contains(" ")) return seed;
+            if (!string.Equals(words[0], core, StringComparison.OrdinalIgnoreCase)) return seed;
+            string t = (typeWord ?? "").Trim();
+            if (t == "" || string.Equals(t, core, StringComparison.OrdinalIgnoreCase))
+                t = Regex.Replace(words[1], @"[\d,.]+\s*(캡슐|정|포|알|mg|g|ml|개|병|박스|일분|회분)?.*$", "", RegexOptions.IgnoreCase).Trim();
+            return t.Length >= 2 ? t : seed;
+        }
+
         // 상품명·포장 글자·상세 글자에서 틀에 넣을 말을 뽑음 (질병·효능 말과 기간 말은 넣지 않음)
         public static FrameInfo Info(Job job)
         {
@@ -118,6 +132,7 @@ namespace SalesTool
             // 상품 종류 이름: "유산균 캡슐" 대신 손님이 찾는 말 (위 유산균, 갱년기 유산균, 100억 유산균, 여성 멀티비타민, 비타민D 4000IU)
             //  규칙은 frame_rules.json (처음 보는 종류는 배워서 더함)
             string seed = (job.Seed ?? "").Trim();
+            seed = NotBrand(name, seed, job.TypeWord);
             var kind = FrameRules.KindFor(name, seed, all, job.Health);
             string core = FrameRules.CoreFor(kind, name + " " + rep, all, job.Health);
             bool pro = core == "유산균";
