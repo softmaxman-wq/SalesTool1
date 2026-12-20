@@ -157,10 +157,9 @@ namespace SalesTool
             registerAllReviewButton = Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); });
             reRegisterDoneButton = Btn("등록 완료 전체 다시 등록", async () => { await ReRegisterAllDone(true); });
             reRegisterDoneButton.Visible = false;
-            Button naverOnlyLeft = null, coupangOnlyLeft = null;
-            naverOnlyLeft = Btn("네이버만 등록", async () => { await RegisterSelectedOnly(naverOnlyLeft, "naver"); });
+            naverOnlyLeft = Btn("검토대기 전체 네이버만 등록", async () => { await RegisterAllReview(true, "naver"); });
             naverOnlyLeft.BackColor = Color.FromArgb(225, 245, 228); naverOnlyLeft.ForeColor = Color.FromArgb(0, 110, 40);
-            coupangOnlyLeft = Btn("쿠팡만 등록", async () => { await RegisterSelectedOnly(coupangOnlyLeft, "coupang"); });
+            coupangOnlyLeft = Btn("검토대기 전체 쿠팡만 등록", async () => { await RegisterAllReview(true, "coupang"); });
             coupangOnlyLeft.BackColor = Color.FromArgb(255, 236, 230); coupangOnlyLeft.ForeColor = Color.FromArgb(190, 50, 20);
             leftButtons.Controls.AddRange(new Control[] {
                 registerAllReviewButton, reRegisterDoneButton, naverOnlyLeft, coupangOnlyLeft,
@@ -581,17 +580,19 @@ namespace SalesTool
             {
                 if ((j.Status == "등록 완료") != showDone) continue;
                 var it = new ListViewItem(new[] { j.Code, StatusText(j), j.Title }) { Tag = j };
-                it.ForeColor = j.Status == "오류" ? Color.Firebrick : j.Status == "등록 완료" ? Color.SeaGreen : j.Status == "검토 대기" ? Color.RoyalBlue : Color.Black;
+                it.ForeColor = j.Status == "오류" ? Color.Firebrick : j.Status == "등록 완료" ? Color.SeaGreen : j.Status == "검토 대기" ? Color.RoyalBlue : (j.Status == "네이버만 등록" || j.Status == "쿠팡만 등록") ? Color.DarkOrange : Color.Black;
                 list.Items.Add(it);
                 if (j == sel) it.Selected = true;
             }
             list.EndUpdate();
         }
 
+        Button naverOnlyLeft, coupangOnlyLeft;
         void UpdateListButtons()
         {
             if (registerAllReviewButton == null) return;
             registerAllReviewButton.Visible = !ShowingDone;
+            if (naverOnlyLeft != null) naverOnlyLeft.Visible = coupangOnlyLeft.Visible = !ShowingDone;
             reRegisterDoneButton.Visible = ShowingDone;
         }
 
@@ -1114,13 +1115,18 @@ namespace SalesTool
             if (added) Pump();
         }
 
-        // 왼쪽 [네이버만 등록]·[쿠팡만 등록]: 목록에서 고른 상품을 한 마켓에만 등록
-        async Task RegisterSelectedOnly(Button b, string only)
+        // 한 마켓만 올린 뒤 상태: 다른 마켓이 아직 안 올라갔으면 "네이버만 등록"/"쿠팡만 등록" (작업 중 탭에 남아 나머지 마켓 전체 등록에 잡힘)
+        string StatusAfterRegister(Job job, string only)
         {
-            var j = Selected();
-            if (j == null) { MessageBox.Show(this, "왼쪽 목록에서 등록할 상품을 먼저 고르세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (current != j) ShowJob(j);
-            await RegisterJob(j, b, false, only);
+            if (job.Results.Any(r => r.StartsWith("✖"))) return "일부 실패";
+            var use = set.Accounts.Where(a => a.Use).ToList();
+            bool naverNeeded = use.Any(a => a.Counts(a.NaverCounts).Any(n => n <= 2));
+            bool coupangNeeded = !job.CoupangBanned && use.Any(a => a.Counts(a.CoupangCounts).Count > 0);
+            bool hasNaver = job.Registered_Ids.Keys.Any(k => k.StartsWith("n"));
+            bool hasCoupang = job.Registered_Ids.Keys.Any(k => k.StartsWith("c"));
+            if (naverNeeded && !hasNaver && hasCoupang) return "쿠팡만 등록";
+            if (coupangNeeded && !hasCoupang && hasNaver) return "네이버만 등록";
+            return "등록 완료";
         }
 
         async Task RegisterJob(Job job, Button b, bool failedOnly = false, string only = null)
@@ -1166,7 +1172,7 @@ namespace SalesTool
                 {
                     Accounts.Learn(job, learned);
                     Store.Save(Store.LearnPath, learned);
-                    job.Status = job.Results.Any(r => r.StartsWith("✖")) ? "일부 실패" : "등록 완료";
+                    job.Status = StatusAfterRegister(job, only);
                     job.Registered = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
                 }
                 Status("[" + job.Code + "] " + (ok ? "등록했습니다. 고친 내용은 학습했습니다." : "등록하지 못했습니다."));
@@ -1813,7 +1819,10 @@ namespace SalesTool
                     return J(new { message = "[" + j.Code + "] " + j.Status, results = j.Results });
                 }
                 case "/api/registerall":
-                    return J(new { message = await RegisterAllReview(false) });
+                {
+                    string market = (arg("market") ?? "").ToLowerInvariant();
+                    return J(new { message = await RegisterAllReview(false, market == "naver" || market == "coupang" ? market : null) });
+                }
                 case "/api/reregisterdone":
                     return J(new { message = await ReRegisterAllDone(false) });
                 case "/api/save_names":
@@ -1902,21 +1911,30 @@ namespace SalesTool
 
         // 검토 대기 상품을 목록 위에서부터 한꺼번에 등록 (등록 못 할 상품은 건너뛰고 이유를 알려 줌)
         bool registerAllBusy;
-        async Task<string> RegisterAllReview(bool ask)
+        // only: null = 네이버·쿠팡 모두, "naver" = 네이버만, "coupang" = 쿠팡만
+        //   네이버만: 검토 대기 + "쿠팡만 등록" 상품 / 쿠팡만: 검토 대기 + "네이버만 등록" 상품 (쿠팡등록금지 상품은 뺌)
+        async Task<string> RegisterAllReview(bool ask, string only = null)
         {
             if (registerAllBusy || reRegisterBusy) { Status("전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
+            string title = only == "naver" ? "검토대기 전체 네이버만 등록" : only == "coupang" ? "검토대기 전체 쿠팡만 등록" : "검토 대기 전체 등록";
+            string other = only == "naver" ? "쿠팡만 등록" : only == "coupang" ? "네이버만 등록" : null;
+            Func<Job, bool> target = j => j.Status == "검토 대기" || (other != null && j.Status == other);
             var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
-            var review = jobs.Where(j => j.Status == "검토 대기").OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
-            var ready = review.Where(j => RegisterProblems(j).Count == 0).ToList();
-            var skip = review.Where(j => RegisterProblems(j).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j))).ToList();
-            if (review.Count == 0) { if (ask) MessageBox.Show(this, "검토 대기 상품이 없습니다.", Text); return "검토 대기 상품이 없습니다"; }
+            var review = jobs.Where(target).Where(j => only != "coupang" || !j.CoupangBanned).OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
+            int banned = only == "coupang" ? jobs.Count(j => target(j) && j.CoupangBanned) : 0;
+            var ready = review.Where(j => RegisterProblems(j, only != null).Count == 0).ToList();
+            var skip = review.Where(j => RegisterProblems(j, only != null).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j, only != null))).ToList();
+            if (review.Count == 0) { string none = "등록할 상품이 없습니다" + (banned > 0 ? " (쿠팡등록금지 " + banned + "개 제외)" : ""); if (ask) MessageBox.Show(this, none, Text); return none; }
             string NL = Environment.NewLine;
             if (ask)
             {
                 var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
-                string msg = "검토 대기 " + review.Count + "개 중 " + ready.Count + "개를 " + string.Join(", ", accs) + " 계정에 위에서부터 차례로 등록합니다." + NL +
-                    (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다.") + NL +
-                    (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.") +
+                string where = only == "naver" ? " 계정의 네이버(스마트스토어)에만" : only == "coupang" ? " 계정의 쿠팡에만" : " 계정에";
+                string msg = "[" + title + "]" + NL + "대상 " + review.Count + "개 중 " + ready.Count + "개를 " + string.Join(", ", accs) + where + " 위에서부터 차례로 등록합니다." + NL +
+                    (only != null ? "다른 마켓은 건드리지 않고, 이미 올라가 있는 상품은 건너뜁니다." + NL : "") +
+                    (only == "coupang" ? "" : (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다.") + NL) +
+                    (only == "naver" ? "" : (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.")) +
+                    (banned > 0 ? NL + "쿠팡등록금지 상품 " + banned + "개는 뺐습니다." : "") +
                     (skip.Count > 0 ? NL + NL + "등록 못 해서 건너뛸 상품 " + skip.Count + "개:" + NL + string.Join(NL, skip.Take(15)) + (skip.Count > 15 ? NL + "…" : "") : "");
                 if (ready.Count == 0) { MessageBox.Show(this, msg, Text); return "등록할 수 있는 상품이 없습니다"; }
                 if (MessageBox.Show(this, msg + NL + NL + "진행할까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return "취소했습니다";
@@ -1929,14 +1947,14 @@ namespace SalesTool
                 foreach (var j in ready)
                 {
                     n++;
-                    if (j.Status != "검토 대기") continue;
-                    Status("검토 대기 전체 등록 " + n + "/" + ready.Count + " · [" + j.Code + "] " + j.Name);
-                    await RegisterCore(j);
-                    if (j.Status == "등록 완료") done++; else if (j.Status == "일부 실패") part++; else fail++;
+                    if (!target(j)) continue;
+                    Status(title + " " + n + "/" + ready.Count + " · [" + j.Code + "] " + j.Name);
+                    await RegisterCore(j, false, only);
+                    if (j.Status == "등록 완료" || j.Status == "네이버만 등록" || j.Status == "쿠팡만 등록") done++; else if (j.Status == "일부 실패") part++; else fail++;
                 }
             }
             finally { registerAllBusy = false; }
-            string sum = "검토 대기 전체 등록 끝: 완료 " + done + "개" + (part > 0 ? " · 일부 실패 " + part + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "") + (skip.Count > 0 ? " · 건너뜀 " + skip.Count + "개" : "");
+            string sum = title + " 끝: 완료 " + done + "개" + (part > 0 ? " · 일부 실패 " + part + "개" : "") + (fail > 0 ? " · 실패 " + fail + "개" : "") + (skip.Count > 0 ? " · 건너뜀 " + skip.Count + "개" : "");
             Status(sum); Phone(sum);
             if (ask) MessageBox.Show(this, sum + (skip.Count > 0 ? NL + NL + "건너뛴 상품:" + NL + string.Join(NL, skip.Take(15)) : "") + (part + fail > 0 ? NL + NL + "실패한 상품은 목록에서 골라 [실패한 계정만 재시도]를 누르세요." : ""), Text);
             return sum;
@@ -2051,7 +2069,7 @@ namespace SalesTool
                 {
                     Accounts.Learn(job, learned);
                     Store.Save(Store.LearnPath, learned);
-                    job.Status = job.Results.Any(r => r.StartsWith("✖")) ? "일부 실패" : "등록 완료";
+                    job.Status = StatusAfterRegister(job, only);
                     job.Registered = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
                 }
             }
