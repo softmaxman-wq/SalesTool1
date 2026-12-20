@@ -78,10 +78,11 @@ namespace SalesTool
         static readonly HashSet<string> busy = new HashSet<string>();
         public static bool IsBusy(string code) { lock (busy) return busy.Contains(code ?? ""); }
 
-        public static void Register(Job job, AppSettings set, Action<string> log, bool failedOnly = false)
+        // only: null = 네이버·쿠팡 모두, "naver" = 네이버만, "coupang" = 쿠팡만 (다른 마켓의 등록 기록·결과는 그대로 둠)
+        public static void Register(Job job, AppSettings set, Action<string> log, bool failedOnly = false, string only = null)
         {
             lock (busy) { if (!busy.Add(job.Code ?? "")) throw new Exception("이 상품은 지금 등록하는 중입니다 (두 번 올라가지 않게 멈춤)"); }
-            try { RegisterInner(job, set, log, failedOnly); }
+            try { RegisterInner(job, set, log, failedOnly, only); }
             finally { lock (busy) busy.Remove(job.Code ?? ""); }
         }
 
@@ -104,7 +105,7 @@ namespace SalesTool
             return clean;
         }
 
-        static void RegisterInner(Job job, AppSettings set, Action<string> log, bool failedOnly)
+        static void RegisterInner(Job job, AppSettings set, Action<string> log, bool failedOnly, string only)
         {
             // 대표 사진이 초안 때와 다르면 멈춤: msgood 사진이 비어 있을 때 다른 상품 사진을 잡은 일 (4242-2)
             if (!string.IsNullOrEmpty(job.Url) && Regex.IsMatch(job.MainImageUrl ?? "", @"\.(jpe?g|png|gif|webp)(\?.*)?$", RegexOptions.IgnoreCase))
@@ -146,7 +147,30 @@ namespace SalesTool
             try { Pipeline.EnsureNaverImages(job); } catch (Exception ex) { log("네이버용 대표이미지(상표 그대로) 만들기 실패, 상표 가린 이미지로 등록: " + ex.Message); }
             bool any = false;
 
-            if (failedOnly)
+            bool doNaver = only != "coupang", doCoupang = only != "naver";
+            if (only != null)
+            {
+                // 한 마켓만: 그 마켓의 실패 메시지만 지우고, 올라가 있던 상품이 지워졌으면 다시 올림. 다른 마켓 기록은 그대로
+                bool wantC = only == "coupang";
+                Func<string, bool> mine = r => wantC ? r.Contains("쿠팡") : (r.Contains("스토어") || r.Contains("네이버"));
+                job.Results.RemoveAll(r => ((r.StartsWith("✖") || r.StartsWith("– #")) && mine(r)) || r.StartsWith("– 네이버만 등록") || r.StartsWith("– 쿠팡만 등록"));
+                if (!failedOnly)
+                    foreach (var kv in job.Registered_Ids.ToList())
+                    {
+                        bool isC = kv.Key.StartsWith("c");
+                        if (isC != wantC) continue;
+                        string acc = isC ? kv.Key.Substring(1) : Regex.Match(kv.Key, @"^n(\w+)_").Groups[1].Value;
+                        bool? alive = null;
+                        try { var r0 = Registrar(acc, set, false); if (r0 != null) alive = r0.StillListed(isC, kv.Value); } catch { }
+                        string lbl = KeyLabel(kv.Key);
+                        if (alive != false) { log(lbl + " 이미 올라가 있어 건너뜀"); continue; }
+                        log(lbl + " 전 상품은 지워져 있어 다시 올립니다");
+                        job.Registered_Ids.Remove(kv.Key);
+                        job.Results.RemoveAll(r => r.StartsWith("✔ " + lbl));
+                    }
+                job.Results.Add(wantC ? "– 쿠팡만 등록 (네이버는 이번에 건드리지 않음)" : "– 네이버만 등록 (쿠팡은 이번에 건드리지 않음)");
+            }
+            else if (failedOnly)
             {
                 // 실패한 메시지만 지우고 성공한 메시지는 보존
                 job.Results.RemoveAll(r => r.StartsWith("✖"));
@@ -193,7 +217,7 @@ namespace SalesTool
                 p.SearchTags.Clear();
                 p.SearchTags.AddRange(TagClean.Clean(targetTags));
 
-                foreach (int n in plan.Counts(plan.NaverCounts).Where(n => n <= 2))
+                foreach (int n in plan.Counts(plan.NaverCounts).Where(n => n <= 2 && doNaver))
                 {
                     string key = "n" + a + "_" + n;
                     string label = "#" + a + " 스토어 " + n + "개";
@@ -225,7 +249,7 @@ namespace SalesTool
                     catch (Exception ex) { job.Results.Add("✖ " + label + " 실패: " + Explain(a, ex)); }
                 }
 
-                var counts = plan.Counts(plan.CoupangCounts);
+                var counts = doCoupang ? plan.Counts(plan.CoupangCounts) : new List<int>();
                 if (counts.Count > 0 && job.CoupangBanned)
                     job.Results.Add("– #" + a + " 쿠팡: msgood '쿠팡등록금지' 상품이라 올리지 않았습니다 (네이버만 등록)");
                 else if (counts.Count > 0)

@@ -1023,8 +1023,14 @@ namespace SalesTool
             retryButton.Visible = job.Status == "일부 실패" || (job.Results.Any(r => r.StartsWith("✖")) && job.Results.Any(r => r.StartsWith("✔")));
             retryButton.Click += async (s, e) => await RegisterJob(job, retryButton, true);
 
+            var naverOnlyButton = new Button { Text = "네이버만 등록", Width = 130, Height = 38, Font = Fnt(10.5f, FontStyle.Bold), BackColor = Color.FromArgb(225, 245, 228), ForeColor = Color.FromArgb(0, 110, 40), Margin = new Padding(3, 14, 3, 3) };
+            naverOnlyButton.Click += async (s, e) => await RegisterJob(job, naverOnlyButton, false, "naver");
+            var coupangOnlyButton = new Button { Text = job.CoupangBanned ? "쿠팡 등록금지" : "쿠팡만 등록", Width = 130, Height = 38, Font = Fnt(10.5f, FontStyle.Bold), BackColor = Color.FromArgb(255, 236, 230), ForeColor = Color.FromArgb(190, 50, 20), Margin = new Padding(3, 14, 3, 3), Enabled = !job.CoupangBanned };
+            coupangOnlyButton.Click += async (s, e) => await RegisterJob(job, coupangOnlyButton, false, "coupang");
+
             var mode = (set.NaverSell ? "네이버 판매중" : "네이버 판매중지로 보관") + " · " + (set.CoupangApprove ? "쿠팡 승인요청까지" : "쿠팡 임시저장") + "  ([설정] 탭에서 바꿈)";
-            flow.Controls.Add(Row(regButton, retryButton, Note(mode)));
+            flow.Controls.Add(Row(regButton, naverOnlyButton, coupangOnlyButton, retryButton));
+            flow.Controls.Add(Note(mode));
 
             // 등록 결과 분리 표시 (성공 / 실패)
             var okList = job.Results.Where(r => r.StartsWith("✔")).ToList();
@@ -1109,7 +1115,7 @@ namespace SalesTool
             if (added) Pump();
         }
 
-        async Task RegisterJob(Job job, Button b, bool failedOnly = false)
+        async Task RegisterJob(Job job, Button b, bool failedOnly = false, string only = null)
         {
             ReadBack(job);
             if (job.Status == "대기" || job.Status == "진행 중")
@@ -1128,7 +1134,13 @@ namespace SalesTool
             if (!File.Exists(Pipeline.ImagePath(job, "rep", 1))) errors.Add("대표이미지가 없습니다");
             if (errors.Count > 0) { MessageBox.Show(this, string.Join("\n", errors), Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             var accs = set.Accounts.Where(a => a.Use).Select(a => "#" + a.Id).ToList();
-            string prompt = failedOnly
+            string onlyName = only == "naver" ? "네이버(스마트스토어)" : only == "coupang" ? "쿠팡" : null;
+            if (only == "coupang" && job.CoupangBanned) { MessageBox.Show(this, "[" + job.Code + "] 은 msgood '쿠팡등록금지' 상품이라 쿠팡에 올리지 않습니다.", Text); return; }
+            string prompt = onlyName != null
+                ? "[" + job.Code + "] 를 " + string.Join(", ", accs) + " 계정의 " + onlyName + "에만 등록합니다. (다른 마켓은 건드리지 않음)\n" +
+                  (only == "naver" ? (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다.") : (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.")) +
+                  "\n이미 올라가 있는 상품은 건너뜁니다.\n\n진행할까요?"
+                : failedOnly
                 ? "[" + job.Code + "] 실패했던 계정/항목만 다시 등록을 시도합니다.\n진행할까요?"
                 : "[" + job.Code + "] 를 " + string.Join(", ", accs) + " 계정에 등록합니다.\n" + (set.NaverSell ? "네이버는 판매중으로 올라갑니다." : "네이버는 등록 후 판매중지로 보관합니다 (스마트스토어에서 판매중으로 바꾸면 판매 시작).") +
                   "\n" + (set.CoupangApprove ? "쿠팡은 승인요청까지 합니다." : "쿠팡은 임시저장만 합니다.") + "\n\n진행할까요?";
@@ -1136,12 +1148,11 @@ namespace SalesTool
 
             if (Accounts.IsBusy(job.Code)) { MessageBox.Show(this, "[" + job.Code + "] 은 지금 등록하는 중입니다 (검토 대기 전체 등록·휴대폰 등록). 끝난 뒤 결과를 보세요.", Text); return; }
             b.Enabled = false;
-            resultLabel.Text = failedOnly ? "실패한 계정 재시도 중..." : "등록 중...";
-            if (!failedOnly) job.Results.Clear();
-            else job.Results.RemoveAll(r => r.StartsWith("✖"));
+            resultLabel.Text = onlyName != null ? onlyName + " 등록 중..." : failedOnly ? "실패한 계정 재시도 중..." : "등록 중...";
+            if (only == null) { if (!failedOnly) job.Results.Clear(); else job.Results.RemoveAll(r => r.StartsWith("✖")); }
             try
             {
-                await Task.Run(() => Accounts.Register(job, set, m => Status("[" + job.Code + "] " + m), failedOnly));
+                await Task.Run(() => Accounts.Register(job, set, m => Status("[" + job.Code + "] " + m), failedOnly, only));
                 bool ok = job.Results.Any(r => r.StartsWith("✔"));
                 if (ok)
                 {
@@ -1785,9 +1796,11 @@ namespace SalesTool
                 {
                     var j = find(arg("code")); if (j == null) return MobileResponse.Error(404, "상품이 목록에 없습니다");
                     bool failedOnly = (arg("failedOnly") ?? "").ToLowerInvariant() == "true";
-                    var errs = RegisterProblems(j);
+                    string market = (arg("market") ?? "").ToLowerInvariant();
+                    string only = market == "naver" || market == "coupang" ? market : null;
+                    var errs = RegisterProblems(j, only != null);
                     if (errs.Count > 0 && !failedOnly) return MobileResponse.Error(400, string.Join(" / ", errs));
-                    await RegisterCore(j, failedOnly);
+                    await RegisterCore(j, failedOnly, only);
                     return J(new { message = "[" + j.Code + "] " + j.Status, results = j.Results });
                 }
                 case "/api/registerall":
@@ -2016,15 +2029,14 @@ namespace SalesTool
             return sum + (lines.Count > 0 ? " / " + string.Join(" / ", lines.Take(25)) : "");
         }
 
-        async Task RegisterCore(Job job, bool failedOnly = false)
+        async Task RegisterCore(Job job, bool failedOnly = false, string only = null)
         {
             if (Accounts.IsBusy(job.Code)) { Status("[" + job.Code + "] 은 지금 등록하는 중이라 건너뜀"); return; }
             if (current == job) ReadBack(job);
-            if (!failedOnly) job.Results.Clear();
-            else job.Results.RemoveAll(r => r.StartsWith("✖"));
+            if (only == null) { if (!failedOnly) job.Results.Clear(); else job.Results.RemoveAll(r => r.StartsWith("✖")); }
             try
             {
-                await Task.Run(() => Accounts.Register(job, set, m => Status("[" + job.Code + "] " + m), failedOnly));
+                await Task.Run(() => Accounts.Register(job, set, m => Status("[" + job.Code + "] " + m), failedOnly, only));
                 bool ok = job.Results.Any(r => r.StartsWith("✔"));
                 if (ok)
                 {
