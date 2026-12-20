@@ -157,8 +157,13 @@ namespace SalesTool
             registerAllReviewButton = Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); });
             reRegisterDoneButton = Btn("등록 완료 전체 다시 등록", async () => { await ReRegisterAllDone(true); });
             reRegisterDoneButton.Visible = false;
+            Button naverOnlyLeft = null, coupangOnlyLeft = null;
+            naverOnlyLeft = Btn("네이버만 등록", async () => { await RegisterSelectedOnly(naverOnlyLeft, "naver"); });
+            naverOnlyLeft.BackColor = Color.FromArgb(225, 245, 228); naverOnlyLeft.ForeColor = Color.FromArgb(0, 110, 40);
+            coupangOnlyLeft = Btn("쿠팡만 등록", async () => { await RegisterSelectedOnly(coupangOnlyLeft, "coupang"); });
+            coupangOnlyLeft.BackColor = Color.FromArgb(255, 236, 230); coupangOnlyLeft.ForeColor = Color.FromArgb(190, 50, 20);
             leftButtons.Controls.AddRange(new Control[] {
-                registerAllReviewButton, reRegisterDoneButton,
+                registerAllReviewButton, reRegisterDoneButton, naverOnlyLeft, coupangOnlyLeft,
                 Btn("쿠팡 반려 고치기", async () => { await FixRejectedCoupang(true); }),
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
                 Btn("목록에서 지우기", RemoveSelected),
@@ -1023,14 +1028,8 @@ namespace SalesTool
             retryButton.Visible = job.Status == "일부 실패" || (job.Results.Any(r => r.StartsWith("✖")) && job.Results.Any(r => r.StartsWith("✔")));
             retryButton.Click += async (s, e) => await RegisterJob(job, retryButton, true);
 
-            var naverOnlyButton = new Button { Text = "네이버만 등록", Width = 130, Height = 38, Font = Fnt(10.5f, FontStyle.Bold), BackColor = Color.FromArgb(225, 245, 228), ForeColor = Color.FromArgb(0, 110, 40), Margin = new Padding(3, 14, 3, 3) };
-            naverOnlyButton.Click += async (s, e) => await RegisterJob(job, naverOnlyButton, false, "naver");
-            var coupangOnlyButton = new Button { Text = job.CoupangBanned ? "쿠팡 등록금지" : "쿠팡만 등록", Width = 130, Height = 38, Font = Fnt(10.5f, FontStyle.Bold), BackColor = Color.FromArgb(255, 236, 230), ForeColor = Color.FromArgb(190, 50, 20), Margin = new Padding(3, 14, 3, 3), Enabled = !job.CoupangBanned };
-            coupangOnlyButton.Click += async (s, e) => await RegisterJob(job, coupangOnlyButton, false, "coupang");
-
             var mode = (set.NaverSell ? "네이버 판매중" : "네이버 판매중지로 보관") + " · " + (set.CoupangApprove ? "쿠팡 승인요청까지" : "쿠팡 임시저장") + "  ([설정] 탭에서 바꿈)";
-            flow.Controls.Add(Row(regButton, naverOnlyButton, coupangOnlyButton, retryButton));
-            flow.Controls.Add(Note(mode));
+            flow.Controls.Add(Row(regButton, retryButton, Note(mode)));
 
             // 등록 결과 분리 표시 (성공 / 실패)
             var okList = job.Results.Where(r => r.StartsWith("✔")).ToList();
@@ -1115,6 +1114,15 @@ namespace SalesTool
             if (added) Pump();
         }
 
+        // 왼쪽 [네이버만 등록]·[쿠팡만 등록]: 목록에서 고른 상품을 한 마켓에만 등록
+        async Task RegisterSelectedOnly(Button b, string only)
+        {
+            var j = Selected();
+            if (j == null) { MessageBox.Show(this, "왼쪽 목록에서 등록할 상품을 먼저 고르세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (current != j) ShowJob(j);
+            await RegisterJob(j, b, false, only);
+        }
+
         async Task RegisterJob(Job job, Button b, bool failedOnly = false, string only = null)
         {
             ReadBack(job);
@@ -1166,6 +1174,7 @@ namespace SalesTool
             catch (Exception ex) { job.Results.Add("✖ " + ex.Message); }
             finally
             {
+                b.Enabled = true;
                 Store.SaveJob(job);
                 RefreshList();
                 if (current == job) ShowJob(job);
