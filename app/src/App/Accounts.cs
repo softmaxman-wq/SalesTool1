@@ -92,6 +92,18 @@ namespace SalesTool
             return key != null && key.StartsWith("c") ? "#" + key.Substring(1) + " 쿠팡" : key;
         }
 
+        // 상품명에 질병 이름(비대증 등)이 들어가 있으면 등록 직전에 빼고 초안 이름도 고쳐 둠 (21097)
+        static string CleanName(Job job, string key, string name, string label, Action<string> log)
+        {
+            List<string> removed;
+            string clean = Naming.StripDisease(name, out removed);
+            if (removed.Count == 0) return name;
+            job.Names[key] = clean;
+            string msg = "– " + label + " 상품명에서 질병 이름을 뺌: " + string.Join(", ", removed);
+            job.Results.Add(msg); if (log != null) log(msg);
+            return clean;
+        }
+
         static void RegisterInner(Job job, AppSettings set, Action<string> log, bool failedOnly)
         {
             // 대표 사진이 초안 때와 다르면 멈춤: msgood 사진이 비어 있을 때 다른 상품 사진을 잡은 일 (4242-2)
@@ -190,6 +202,7 @@ namespace SalesTool
 
                     if (!reg.HasNaverTemplate) { job.Results.Add("✖ " + label + (reg.HasNaverKey ? ": 네이버 틀 상품이 없습니다 ([설정] 탭 네이버 틀번호)" : ": 네이버 커머스 API 키가 없습니다 (api_keys.json)")); continue; }
                     string name; job.Names.TryGetValue(key, out name);
+                    name = CleanName(job, key, name, label, log);
                     var item = new NaverItem
                     {
                         Name = name, ImageFile = FrameImages.For(job, plan, n, log), Price = job.Prices[n], Normal = Pipeline.NormalPrice(job, n),
@@ -224,6 +237,7 @@ namespace SalesTool
 
                     if (!reg.HasCoupangTemplate) { job.Results.Add("✖ " + label + (reg.HasCoupangKey ? ": 쿠팡 틀 상품이 없습니다 ([설정] 탭 쿠팡 틀번호)" : ": 쿠팡 API 키가 없습니다 (api_keys.json)")); continue; }
                     string cname; job.Names.TryGetValue(key, out cname);
+                    cname = CleanName(job, key, cname, label, log);
                     p.CoupangName = cname;
                     foreach (int n in counts) p.CoupangOptions.Add(new CoupangOption { Count = n, Price = job.Prices[n], Normal = Pipeline.NormalPrice(job, n), ImageFile = FrameImages.ForCoupang(job, plan, n, log) });
                     any = true;

@@ -443,9 +443,27 @@ namespace SalesTool
 
         // 상품명에 넣지 않는 말 (쿠팡 검색어로는 보냄): 정보를 찾는 검색어, 질병 이름, 검색하면 다른 카테고리가 주로 나오는 말
         static readonly Regex InfoQueryRe = new Regex("(방법|법$|만들기|만드는|만들|레시피|음식$|음식들|과일$|고르는|고르기|먹는|먹을때|복용|섭취법|효능|효과|부작용|추천|가격|후기|순위|차이|뜻$|하는법|좋은$|좋은음식|높이는|낮추는|할때$|일때$|날때$)");
-        static readonly string[] DiseaseWords = { "변비", "설사", "pms", "월경전증후군", "생리통", "생리불순", "당뇨", "고혈압", "저혈압", "고지혈", "콜레스테롤높", "비만", "탈모", "불면증", "우울", "치매", "관절염", "골다공증", "암", "염증", "아토피", "비염", "역류성", "위염", "장염", "갑상선", "통풍", "빈혈", "감기", "독감", "질염", "방광염", "전립선", "갱년기장애", "치질", "수족냉증" };
+        static readonly string[] DiseaseWords = { "변비", "설사", "pms", "월경전증후군", "생리통", "생리불순", "당뇨", "고혈압", "저혈압", "고지혈", "콜레스테롤높", "비만", "탈모", "불면증", "우울", "치매", "관절염", "골다공증", "암", "염증", "아토피", "비염", "역류성", "위염", "장염", "갑상선", "통풍", "빈혈", "감기", "독감", "질염", "방광염", "전립선", "갱년기장애", "치질", "수족냉증",
+            "비대증", "전립선비대", "잔뇨", "빈뇨", "야뇨", "요실금", "발기부전", "지방간", "간염", "간경화", "동맥경화", "협심증", "뇌졸중", "중풍", "심근경색", "질환", "증후군", "증상", "무좀", "습진", "건선", "대상포진", "신부전", "결석", "녹내장", "백내장", "황반변성", "안구건조증", "편두통", "공황", "adhd" };
+        // "~증" 으로 끝나는 말은 거의 다 질병 이름 (비대증·건조증·무기력증 등). 인증·보증처럼 질병이 아닌 말만 빼고 막음
+        static readonly Regex DiseaseSuffixRe = new Regex("[가-힣]{1,}증$");
+        static readonly string[] NotDiseaseJeung = { "인증", "보증", "검증", "확증", "영수증", "자격증", "수료증", "허가증", "확인증", "보관증", "신분증", "면허증", "증명증", "실증", "고증", "논증", "입증", "등록증", "출입증", "가입증", "보증서증" };
         public static bool IsInfoQuery(string w) { return InfoQueryRe.IsMatch(Key(w)); }
-        public static bool IsDisease(string w) { string k = Key(w); return DiseaseWords.Any(d => d == "암" ? Regex.IsMatch(k, "(^|[가-힣])암$") : k.Contains(d)); }
+        public static bool IsDisease(string w)
+        {
+            string k = Key(w);
+            if (DiseaseWords.Any(d => d == "암" ? Regex.IsMatch(k, "(^|[가-힣])암$") : k.Contains(d))) return true;
+            return Regex.Split(w ?? "", @"\s+").Select(Key).Any(t => DiseaseSuffixRe.IsMatch(t) && !NotDiseaseJeung.Any(x => t.EndsWith(x)));
+        }
+        // 상품명에서 질병 이름 낱말을 빼고 돌려줌 (등록 직전 마지막 확인)
+        public static string StripDisease(string name, out List<string> removed)
+        {
+            removed = new List<string>();
+            if (string.IsNullOrEmpty(name)) return name;
+            var keep = new List<string>();
+            foreach (var t in Regex.Split(name.Trim(), @"\s+")) { if (t.Length > 0 && IsDisease(t)) removed.Add(t); else keep.Add(t); }
+            return string.Join(" ", keep);
+        }
         public static string NameBlockReason(KwRow r)
         {
             if (r.Typo) return null;
