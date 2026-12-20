@@ -154,7 +154,7 @@ namespace SalesTool
                 // 한 마켓만: 그 마켓의 실패 메시지만 지우고, 올라가 있던 상품이 지워졌으면 다시 올림. 다른 마켓 기록은 그대로
                 bool wantC = only == "coupang";
                 Func<string, bool> mine = r => wantC ? r.Contains("쿠팡") : (r.Contains("스토어") || r.Contains("네이버"));
-                job.Results.RemoveAll(r => ((r.StartsWith("✖") || r.StartsWith("– #")) && mine(r)) || r.StartsWith("– 네이버만 등록") || r.StartsWith("– 쿠팡만 등록"));
+                job.Results.RemoveAll(r => ((r.StartsWith("✖") || r.StartsWith("– #")) && mine(r)) || (r.StartsWith("✖") && (r.Contains("틀 상품") || r.Contains("계정 키"))) || r.StartsWith("– 네이버만 등록") || r.StartsWith("– 쿠팡만 등록"));
                 if (!failedOnly)
                     foreach (var kv in job.Registered_Ids.ToList())
                     {

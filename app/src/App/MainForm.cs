@@ -1912,13 +1912,14 @@ namespace SalesTool
         // 검토 대기 상품을 목록 위에서부터 한꺼번에 등록 (등록 못 할 상품은 건너뛰고 이유를 알려 줌)
         bool registerAllBusy;
         // only: null = 네이버·쿠팡 모두, "naver" = 네이버만, "coupang" = 쿠팡만
-        //   네이버만: 검토 대기 + "쿠팡만 등록" 상품 / 쿠팡만: 검토 대기 + "네이버만 등록" 상품 (쿠팡등록금지 상품은 뺌)
+        //   네이버만: 검토 대기 + "쿠팡만 등록"·"일부 실패" 상품 / 쿠팡만: 검토 대기 + "네이버만 등록"·"일부 실패" 상품 (쿠팡등록금지 상품은 뺌)
         async Task<string> RegisterAllReview(bool ask, string only = null)
         {
             if (registerAllBusy || reRegisterBusy) { Status("전체 등록이 이미 진행 중입니다."); return "이미 진행 중입니다"; }
             string title = only == "naver" ? "검토대기 전체 네이버만 등록" : only == "coupang" ? "검토대기 전체 쿠팡만 등록" : "검토 대기 전체 등록";
             string other = only == "naver" ? "쿠팡만 등록" : only == "coupang" ? "네이버만 등록" : null;
-            Func<Job, bool> target = j => j.Status == "검토 대기" || (other != null && j.Status == other);
+            // 한 마켓 등록은 '일부 실패' 상품도 함께 (이미 올라간 것은 건너뛰고 빠진 마켓만 올림)
+            Func<Job, bool> target = j => j.Status == "검토 대기" || (other != null && (j.Status == other || j.Status == "일부 실패"));
             var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
             var review = jobs.Where(target).Where(j => only != "coupang" || !j.CoupangBanned).OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
             int banned = only == "coupang" ? jobs.Count(j => target(j) && j.CoupangBanned) : 0;

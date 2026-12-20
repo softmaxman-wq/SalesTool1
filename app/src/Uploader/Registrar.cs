@@ -190,7 +190,19 @@ namespace ProductUploader
             var body = new Dictionary<string, object> { { "originProduct", origin }, { "smartstoreChannelProduct", channel } };
 
             log("네이버 상품 등록 중... (" + item.Name + ")");
-            var res = Obj(json.DeserializeObject(naver.Post("/v2/products", json.Serialize(body))));
+            Dictionary<string, object> res;
+            try { res = Obj(json.DeserializeObject(naver.Post("/v2/products", json.Serialize(body)))); }
+            catch (ApiException ex) when ((ex.Body ?? "").Contains("unitCapacity"))
+            {
+                // 가격표시제 대상 품목(꿀 등): 단위가격 사용여부를 꼭 골라야 함 → '사용 안 함'으로 한 번 더 보냄 (21482)
+                log("네이버: 가격표시제 대상 품목이라 단위가격 '사용 안 함'으로 다시 보냄");
+                attr["unitCapacity"] = new Dictionary<string, object> { { "unitPriceYn", false } };
+                try { res = Obj(json.DeserializeObject(naver.Post("/v2/products", json.Serialize(body)))); }
+                catch (ApiException ex2) when ((ex2.Body ?? "").Contains("unitCapacity"))
+                {
+                    throw new Exception("가격표시제 대상 품목이라 네이버가 단위가격(용량당 가격)을 요구합니다. 이 상품은 스마트스토어센터에서 직접 등록하거나 카테고리를 바꿔 주세요. " + ex2.Body);
+                }
+            }
             string done = "원상품번호 " + res["originProductNo"] + " / 스마트스토어 상품번호 " + res["smartstoreChannelProductNo"];
             if (p.NaverSell) return done;
             // 네이버 API에는 임시저장이 없어서, 등록하자마자 판매중지로 바꿔 둠 (손님이 살 수 없음)
