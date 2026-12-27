@@ -94,7 +94,7 @@ namespace SalesTool
             jobs = Store.LoadJobs();
             // 예전 규칙으로 만든 초안(아직 등록 전)은 프로그램이 알아서 새 규칙으로 다시 만듦
             foreach (var j in jobs.Where(j => j.Status == "검토 대기" && j.RulesVersion < Pipeline.RulesVersion))
-            { j.Status = "대기"; j.Pending = null; j.Step = "새 규칙으로 다시 만듦"; Store.SaveJob(j); }
+            { j.Status = "대기"; j.Pending = null; j.Stage = 0; j.Step = "새 규칙으로 다시 만듦"; Store.SaveJob(j); }
             // 이미 만든 초안의 쿠팡 검색어도 정리 (추천·효과·효능 빼기, 띄어쓰기만 다른 것 하나만)
             foreach (var j in jobs.Where(j => j.Status != "등록 완료")) { if (TagClean.Fix(j)) Store.SaveJob(j); }
 
@@ -107,7 +107,7 @@ namespace SalesTool
             orderBox.SelectedItem = set.OrderMode;
             orderBox.SelectedIndexChanged += (s, e) => { set.OrderMode = (string)orderBox.SelectedItem; Store.Save(Store.SettingsPath, set); };
             todayLabel = new Label { AutoSize = true, Margin = new Padding(8, 7, 12, 0), ForeColor = Color.DimGray };
-            continueButton = Btn("계속", async () => { paused = false; continueButton.Visible = false; await QueuePriceIfLoggedIn(); Pump(); });
+            continueButton = Btn("계속", async () => { Unpause(); await QueuePriceIfLoggedIn(); Pump(); });
             continueButton.Visible = false;
             var naverLogin = Btn("네이버 로그인", async () =>
             {
@@ -437,6 +437,27 @@ namespace SalesTool
             catch { return false; }
         }
 
+        // 네이버에 막혀 멈춤: 풀릴 시각이 되면 막힌 곳부터 저절로 이어서 함 ([계속]을 누르면 바로)
+        System.Windows.Forms.Timer naverWait;
+        void PauseForNaver(string message)
+        {
+            paused = true;
+            continueButton.Text = "계속 (" + SmallKeyword.NaverPace.BlockedUntil.ToString("HH:mm") + " 자동)"; continueButton.Visible = true;
+            Status(message);
+            if (naverWait == null)
+            {
+                naverWait = new System.Windows.Forms.Timer { Interval = 15000 };
+                naverWait.Tick += (s, e) => { if (!SmallKeyword.NaverPace.IsBlocked) { Unpause(); Status("네이버에 막힌 곳부터 이어서 합니다."); Pump(); } };
+            }
+            naverWait.Start();
+        }
+        void Unpause()
+        {
+            if (naverWait != null) naverWait.Stop();
+            SmallKeyword.NaverPace.ClearBlock();
+            paused = false; continueButton.Visible = false; continueButton.Text = "계속";
+        }
+
         async void Pump()
         {
             if (pumping || paused) return;
@@ -449,6 +470,8 @@ namespace SalesTool
                     if (pendingUpdate != null) await ApplyPendingUpdate();
                     var job = jobs.FirstOrDefault(j => j.Status == "대기");
                     if (job == null) break;
+                    // 막힌 동안 프로그램을 껐다 켰으면 풀릴 때까지 네이버를 열지 않음
+                    if (SmallKeyword.NaverPace.IsBlocked) { PauseForNaver(new SmallKeyword.NaverBlocked().Message); break; }
                     // msgood4u 품절·단종 상품은 초안을 만들지 않음 (목록은 6시간마다 새로 읽음)
                     if (job.Pending == null && await IsSoldOutAsync(job.Code))
                     {
@@ -457,16 +480,19 @@ namespace SalesTool
                         Store.SaveJob(job); RefreshList();
                         continue;
                     }
-                    job.Status = "진행 중"; job.Error = null; job.Results.Clear();
+                    job.Status = "진행 중"; job.Error = null; if (job.Stage == 0 || job.Pending != null) job.Results.Clear();
                     if (job.OrderMode == null) job.OrderMode = set.OrderMode;
                     RefreshList();
                     try
                     {
                         Action<string> step = null;
+                        string at = null;   // 지금 단계(3/6). '저장된 결과를 다시 씀'·'쉬는 중' 같은 안내가 나와도 단계 표시가 사라지지 않게
                         step = m =>
                         {
                             // 검색량·검색 흐름 조회는 뒤쪽 작업(다른 스레드)에서 진행 상황을 알려 옴 → 목록 화면은 화면 스레드에서만 고침 (다른 스레드에서 고치면 '응답 없음')
                             if (InvokeRequired) { try { BeginInvoke(new Action(() => step(m))); } catch { } return; }
+                            var sm = Regex.Match(m ?? "", @"^\d/6");
+                            if (sm.Success) at = sm.Value; else if (at != null) m = at + " " + m;
                             job.Step = m; Status("[" + job.Code + "] " + m); UpdateRow(job); CrashLog.Beat(job.Code + " " + m);
                             // 보안 확인이 뜨면 휴대폰으로 알림 (10분에 한 번만): 앱 [홈]에서 화면을 보고 바로 풀 수 있음
                             if ((m ?? "").Contains("보안 확인") && (DateTime.Now - lastCaptchaAlert).TotalMinutes >= 10)
@@ -485,11 +511,9 @@ namespace SalesTool
                     catch (SmallKeyword.NaverBlocked ex)
                     {
                         job.Status = "대기"; job.Step = null;
-                        paused = true; continueButton.Visible = true;
-                        Status(ex.Message);
                         Store.SaveJob(job); RefreshList();
-                        Phone("네이버 보안 확인이 나와서 멈췄습니다. PC 작업 화면에서 풀고 앱 [홈]의 '계속'을 눌러 주세요.");
-                        MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        PauseForNaver(ex.Message);
+                        Phone("[" + job.Code + "] " + ex.Message);
                         break;
                     }
                     catch (LoginNeeded ex)
@@ -544,7 +568,7 @@ namespace SalesTool
 
         void ResetJob(Job j)
         {
-            j.Status = "대기"; j.Error = null; j.Keywords.Clear(); j.Names.Clear(); j.DraftNames.Clear(); j.Results.Clear();
+            j.Status = "대기"; j.Stage = 0; j.Error = null; j.Keywords.Clear(); j.Names.Clear(); j.DraftNames.Clear(); j.Results.Clear();
             j.NaverCat = j.CoupangCat = j.NaverCatName = j.CoupangCatName = null;
             j.CoupangTags.Clear(); j.DraftTags.Clear(); if (j.RiskTags != null) j.RiskTags.Clear();
             Store.SaveJob(j); RefreshList();
@@ -680,6 +704,7 @@ namespace SalesTool
 
         static string StatusText(Job j)
         {
+            if (j.Status == "대기" && j.Pending == null && j.Stage > 0) return "대기 (" + (j.Stage < 3 ? "2/6" : j.Stage < 5 ? "3/6" : j.Stage < 6 ? "5/6" : "6/6") + "부터)";
             if (j.Status == "진행 중" && j.Step != null) { var m = Regex.Match(j.Step, @"^\d/6"); return "진행 중 " + (m.Success ? m.Value : ""); }
             if (j.Status == "대기" && j.Pending == "keywords") return "대기 (키워드)";
             if (j.Status == "대기" && j.Pending == "tags") return "대기 (검색어)";
@@ -1961,7 +1986,7 @@ namespace SalesTool
                 case "/api/fixrejected":
                     return J(new { message = await FixRejectedCoupang(false) });
                 case "/api/continue":
-                    if (paused) { paused = false; continueButton.Visible = false; Pump(); return J(new { message = "다시 시작했습니다" }); }
+                    if (paused) { Unpause(); Pump(); return J(new { message = "다시 시작했습니다" }); }
                     return J(new { message = "멈춘 작업이 없습니다" });
             }
             return MobileResponse.Error(404, "없는 기능");

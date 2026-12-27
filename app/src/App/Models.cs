@@ -46,6 +46,9 @@ namespace SalesTool
         public string Status = "대기";        // 대기 / 진행 중 / 검토 대기 / 등록 완료 / 오류
         public string Step;                   // 진행 중일 때 단계 설명
         public string Pending;                // 대기 중인 일: null = 처음부터 만들기, "keywords" = 키워드·상품명·쿠팡 검색어 다시, "tags" = 쿠팡 검색어만 다시
+        // 초안을 어디까지 만들었는지 (네이버에 막히거나 프로그램을 껐다 켜도 끝낸 단계는 다시 하지 않음)
+        //  1 = msgood 정보, 2 = 상세 글자, 3 = 카테고리, 4 = 시작 단어, 5 = 키워드, 6 = 상품명·검색어·가격. 0 = 처음부터
+        public int Stage, StageRules; public string StageAt;
         public int RulesVersion;              // 어느 규칙으로 만든 초안인지 (규칙이 바뀌면 프로그램이 알아서 다시 만듦)
         public string Error;
         public string Added, Registered;      // yyyy-MM-dd HH:mm
@@ -231,7 +234,7 @@ namespace SalesTool
                 if (!File.Exists(f)) continue;
                 var j = Load<Job>(f);
                 if (j.Code == null) continue;
-                if (j.Status == "진행 중") j.Status = "대기"; // 프로그램을 껐다 켜면 처음부터 다시
+                if (j.Status == "진행 중") j.Status = "대기"; // 프로그램을 껐다 켜면 끝낸 단계(Stage) 다음부터 이어서
                 list.Add(j);
             }
             return list.OrderBy(j => j.Added).ToList();

@@ -77,13 +77,27 @@ namespace SalesTool
             if (!keys.Ready) throw new Exception("api_keys.json 에 네이버 검색광고 키(naver_searchad)가 없습니다. [설정] 탭의 [키 파일 열기]로 넣어 주세요.");
             var ad = new SearchAd(keys);
 
-            // 1. msgood4u
-            step("1/6 msgood4u 상품 정보·도매가 읽는 중");
-            showTab("msgood");
-            await msgood.Fill(job, step);
-            Store.SaveJob(job);
+            // 전에 막히거나 꺼져서 멈춘 상품이면 끝낸 단계는 그대로 쓰고 그다음부터 (규칙이 바뀌었거나 이틀이 지났으면 처음부터)
+            DateTime sat;
+            if (job.StageRules != RulesVersion || !DateTime.TryParse(job.StageAt, out sat) || (DateTime.Now - sat).TotalHours > 48) job.Stage = 0;
+
+            // 1. msgood4u (도매가를 못 읽었던 상품은 다시 읽음)
+            if (job.Stage < 1 || job.NeedPrice)
+            {
+                step("1/6 msgood4u 상품 정보·도매가 읽는 중");
+                showTab("msgood");
+                await msgood.Fill(job, step);
+                Done(job, 1);
+            }
             await DraftAfterMsgood(job, step);
             job.RulesVersion = RulesVersion;
+            job.Stage = 0; job.StageAt = null;
+        }
+
+        static void Done(Job job, int stage)
+        {
+            job.Stage = Math.Max(job.Stage, stage); job.StageRules = RulesVersion; job.StageAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            Store.SaveJob(job);
         }
 
         // 2~6단계 (msgood 정보가 채워진 뒤)
@@ -93,6 +107,8 @@ namespace SalesTool
             var ad = new SearchAd(SearchAdKeys.Load(Store.Dir));
 
             // 상세 페이지 글자부터 읽음: 주 키워드(시작 단어)·키워드·"상품에 있는 말인지" 판단에 씀
+            if (job.Stage < 2)
+            {
             step("2/6 상세 페이지 글자 읽는 중");
             job.OcrText = await Task.Run(() => ProductUploader.Ocr.ReadDetailImages(job.DetailHtml, m => { }));
             job.RepText = await Task.Run(() => ReadRepText(MainUrl(job)));
@@ -102,16 +118,22 @@ namespace SalesTool
             JudgeHealth(job, facts.HealthFunctional);
             if (job.RepMismatch != null)
                 job.HealthNote = ((job.HealthNote ?? "") + " / msgood 대표 사진이 다른 상품이라 상세 페이지의 상품 사진으로 대표이미지를 만듦 — 확인 필요").TrimStart(' ', '/');
-            Store.SaveJob(job);
+            Done(job, 2);
+            }
 
             // 2. 카테고리 먼저 (키워드는 이 네이버 카테고리 안에서 찾음). 다시 만들 때는 예전 카테고리를 버리고 새로 찾음
-            job.NaverCat = job.CoupangCat = job.NaverCatName = job.CoupangCatName = null;
-            step("2/6 네이버·쿠팡 카테고리 정하는 중");
-            await FindCategories(job, step);
-            job.DraftNaverCat = job.NaverCat; job.DraftCoupangCat = job.CoupangCat;
-            Store.SaveJob(job);
+            if (job.Stage < 3)
+            {
+                job.NaverCat = job.CoupangCat = job.NaverCatName = job.CoupangCatName = null;
+                step("2/6 네이버·쿠팡 카테고리 정하는 중");
+                await FindCategories(job, step);
+                job.DraftNaverCat = job.NaverCat; job.DraftCoupangCat = job.CoupangCat;
+                Done(job, 3);
+            }
 
             // 3. 시작 단어
+            if (job.Stage < 4)
+            {
             step("3/6 시작 단어 고르는 중");
             var sc = Naming.SeedCandidates(job.Name, job.Brand);
             var cands = sc.Item1.Concat(sc.Item2).ToList();
@@ -274,20 +296,30 @@ namespace SalesTool
                 job.SeedReason = "시작 단어를 찾지 못해 상품명 핵심 단어 사용";
             }
             job.Seed = seed; job.DraftSeed = seed;
+            Done(job, 4);
+            }
 
-            // 3. 키워드 (카테고리 안에서)
-            await FindKeywords(job, ad, step);
+            // 3. 키워드 (카테고리 안에서). 막혔다 이어서 하면 이미 읽은 검색어는 저장된 결과를 써서 막힌 검색어까지 바로 감
+            if (job.Stage < 5)
+            {
+                await FindKeywords(job, ad, step);
+                Done(job, 5);
+            }
 
             // 4. 상품명·가격
+            if (job.Stage < 6)
+            {
             step("5/6 상품명·가격 만드는 중");
             await MakeNamesSafe(job);
-            try { await FillNameTotals(job, step); } catch { }
+            try { await FillNameTotals(job, step); } catch (NaverBlocked) { throw; } catch { }
             job.DraftNames = new Dictionary<string, string>(job.Names);
             try { await MakeTags(job, step); }
+            catch (NaverBlocked) { throw; }   // 막힌 채로 검색어 없이 끝내지 않고, 풀리면 여기부터 이어서
             catch (Exception ex) { job.CoupangTags = new List<string>(); job.Results.Add("쿠팡 검색어를 찾지 못했습니다: " + ex.Message); }
             job.DraftTags = new List<string>(job.CoupangTags);
             MakePrices(job, set);
-            Store.SaveJob(job);
+            Done(job, 6);
+            }
 
             // 5. 이미지 + 상세 글자 읽기
             step("6/6 대표이미지·추가이미지 만드는 중 (1~2분)");
@@ -334,7 +366,7 @@ namespace SalesTool
                 }
                 catch (NaverBlocked) { throw; }
                 catch { }
-                await Task.Delay(1500 + rnd.Next(1000));
+                await ShopPause();
             }
 
             long totalCount = page1 != null ? page1.Total : 0;
@@ -778,7 +810,15 @@ namespace SalesTool
             catch (Exception ex) { TrendNote = DateTime.Now.ToString("MM-dd HH:mm") + " " + ex.Message; step("3/6 최근 검색 흐름 확인 실패: " + ex.Message); }
         }
 
+        static readonly Dictionary<string, bool> personSeen = new Dictionary<string, bool>();   // 이어서 할 때 같은 말을 다시 열지 않게
         async Task<bool> IsPerson(string word)
+        {
+            bool seenP; if (personSeen.TryGetValue(word, out seenP)) return seenP;
+            bool isP = await IsPersonLive(word);
+            personSeen[word] = isP;
+            return isP;
+        }
+        async Task<bool> IsPersonLive(string word)
         {
             var done = new TaskCompletionSource<bool>();
             EventHandler<CoreWebView2NavigationCompletedEventArgs> h = (s, e) => done.TrySetResult(true);
@@ -1154,7 +1194,7 @@ namespace SalesTool
                         var p = await shop.Read(todo[i], false, step, () => false, null, false);
                         if (p != null && p.Total >= 0) job.WordTotals[Key(todo[i])] = p.Total;
                     }
-                    catch (NaverBlocked) { break; }
+                    catch (NaverBlocked) { throw; }
                     catch { }
                     await ShopPause();
                 }
@@ -1850,6 +1890,7 @@ namespace SalesTool
 
                     KeywordLedger.Record(job.Code, null, job.CoupangTags1.Concat(job.CoupangTags2).Concat(job.CoupangTags3), job.CoupangTags2);
                 }
+                catch (NaverBlocked) { throw; }
                 catch
                 {
                     job.CoupangTags = TagClean.Clean(tags.Where(t => fitsAll(t))).Take(20).ToList();
@@ -1876,7 +1917,7 @@ namespace SalesTool
                 await Task.Run(() => { try { job.NaverCatName = reg.NaverCategoryName(job.NaverCat); } catch { } });
             await FindKeywords(job, null, step);
             await MakeNamesSafe(job);
-            try { await FillNameTotals(job, step); } catch { }
+            try { await FillNameTotals(job, step); } catch (NaverBlocked) { throw; } catch { }
             job.DraftNames = new Dictionary<string, string>(job.Names);
             await MakeTags(job, step);
             job.DraftTags = new List<string>(job.CoupangTags);

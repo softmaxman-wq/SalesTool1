@@ -164,7 +164,7 @@ async function home() {
     '<div class="stat"><b>' + s.waiting + '</b><span>대기</span></div>' +
     '<div class="stat"><b>' + s.review + '</b><span>검토 대기</span></div></div>' +
     (s.running ? '<p class="sub">진행 중: <b>' + esc(s.running.code) + '</b> ' + esc(s.running.step || '') + '</p>' : '') +
-    (s.paused ? '<p class="st-warn">⏸ 멈춤 (네이버 보안 확인 등). PC에서 푼 뒤 <button class="ghost" onclick="act(\'continue\')">계속</button></p>' : '') + '</div>';
+    (s.paused ? '<p class="st-warn">⏸ 멈춤. 네이버에 막힌 것이면 45분쯤 뒤 저절로 이어서 합니다. 바로 하려면 <button class="ghost" onclick="act(\'continue\')">계속</button></p>' : '') + '</div>';
   // 네이버 로그인: 상태를 늘 보여 주고, 네이버 앱의 일회용 로그인 번호로 로그인
   h += '<div class="card" id="nvcard"><div class="row" style="justify-content:space-between"><div><div class="name">네이버 로그인</div><div class="sub" id="nvstate">확인 중…</div></div>' +
     '<button id="nvbtn" class="ghost" onclick="nvStart()">로그인</button></div><div id="nvbox"></div></div>';
