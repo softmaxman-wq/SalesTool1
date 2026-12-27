@@ -2695,7 +2695,7 @@ namespace SalesTool
                     catch (Exception ex) { StockLog("※ 판매 자료를 못 넣음: " + ex.Message); }
                 }
             })));
-            top.Controls.Add(Note("학습 자료는 PC마다 따로입니다 (업데이트로 다른 PC에 안 감). [내 판매 자료 넣기] 엑셀: 첫 줄에 '상품명'·'검색어' 열 (있으면 '상품번호'·'검색량'·'주문수'도). 시트 이름에 '쿠팡'이 있으면 쿠팡 자료. 검색어는 한 칸에 쉼표로 여러 개 가능."));
+            top.Controls.Add(Note("학습 자료는 PC마다 따로입니다 (업데이트로 다른 PC에 안 감). [내 판매 자료 넣기] 엑셀: 첫 줄에 '상품명'·'검색어' 열 (있으면 '상품번호'·'검색량'·'주문수'도). 시트 이름에 '쿠팡'이 있으면 쿠팡 자료. 검색어는 한 칸에 쉼표로 여러 개 가능. 상품번호별 키워드 정리 엑셀(A열 상품번호·B열 상품명·C~E열 검색어/검색량/상품수)은 그대로 넣으면 됩니다."));
             stockTab.Controls.Add(stockLog); stockTab.Controls.Add(grid); stockTab.Controls.Add(top);
         }
 

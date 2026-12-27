@@ -22,9 +22,10 @@ namespace SalesTool
         {
             string src = Path.GetFileName(path);
             var topics = new Dictionary<string, BookTopic>();
-            int nameN = 0, kwN = 0, orderN = 0;
+            int nameN = 0, kwN = 0, orderN = 0, codeSheets = 0;
             foreach (var sheet in ReadSheets(path))
             {
+                if (IsCodeSheet(sheet.Item2)) { ReadCodeSheet(sheet.Item2, src, topics, ref nameN, ref kwN); codeSheets++; continue; }
                 string market = sheet.Item1.Contains("쿠팡") || sheet.Item1.ToLowerInvariant().Contains("coupang") ? "c" : "n";
                 Dictionary<string, int> col = null;
                 foreach (var cells in sheet.Item2)
@@ -71,7 +72,74 @@ namespace SalesTool
             book.topics.AddRange(topics.Values.Where(x => x.kws.Count > 0 || x.names.Count > 0));
             if (string.IsNullOrEmpty(book.source)) book.source = src;
             Store.Save(KeywordBook.PathOf, book);
+            if (codeSheets > 0)
+            {
+                int codes = topics.Values.SelectMany(x => x.codes).Distinct().Count();
+                return src + ": 상품번호 " + codes + "개의 상품명 " + nameN + "개, 검색어 " + topics.Values.Where(x => x.mk == "n").Sum(x => x.kws.Count) + "개, 쿠팡 검색어 " + topics.Values.Where(x => x.mk == "c").Sum(x => x.kws.Count) + "개를 이 PC 학습 자료에 넣었습니다.";
+            }
             return src + ": 팔린 상품명 " + nameN + "개, 팔린 검색어 " + kwN + "개를 이 PC 학습 자료에 넣었습니다 (상품 묶음 " + topics.Count + "개" + (orderN > 0 ? ", 주문 " + orderN + "건만큼 무게를 줌" : "") + ").";
+        }
+
+        // ── 상품번호별 키워드 정리 엑셀 (머리줄 없음)
+        //   A열 '21638'·'법인 21638'·'21638 2묶음' + B열 상품명, 그 아래 C 검색어·D 검색량·E 상품수, B열에 쉼표로 나열한 쿠팡 검색어
+        static readonly Regex CodeCell = new Regex(@"^(법인\s*)?(\d{3,5}(-\d)?)(?!\d)");
+        static string Cell(Dictionary<int, string> r, int i) { string v; return r.TryGetValue(i, out v) ? (v ?? "").Trim() : ""; }
+        static bool IsTermList(string b) { return b.Count(ch => ch == ',') >= 2; }
+        static bool IsCategory(string b) { return Regex.IsMatch(b, @"^\S*(식품|생활|화장품|출산)\S*$") && b.Length >= 5; }
+
+        static bool IsCodeSheet(List<Dictionary<int, string>> rows)
+        {
+            // 머리줄(상품명·검색어 칸)이 있으면 원래 양식
+            if (rows.Take(10).Any(r => r.Values.Any(v => Regex.IsMatch((v ?? "").Trim(), "^(판매\\s*|팔린\\s*)?(상품명|검색어|키워드)$")))) return false;
+            return rows.Count(r => CodeCell.IsMatch(Cell(r, 0)) && Cell(r, 1).Contains(" ") && Cell(r, 1).Length >= 8) >= 10;
+        }
+
+        class Block { public string Code = ""; public List<string> Names = new List<string>(); public List<BookKw> Kws = new List<BookKw>(); public List<string> Terms = new List<string>(); }
+
+        static void ReadCodeSheet(List<Dictionary<int, string>> rows, string src, Dictionary<string, BookTopic> topics, ref int nameN, ref int kwN)
+        {
+            Func<string, string> key = s => Regex.Replace(s ?? "", @"[^0-9A-Za-z가-힣]", "").ToLowerInvariant();
+            Func<string, long> num = s => { double d; return double.TryParse(s.Replace(",", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out d) ? (long)Math.Round(d) : -1; };
+            var blocks = new List<Block>(); Block cur = null;
+            foreach (var r in rows)
+            {
+                string a = Cell(r, 0), b = Cell(r, 1), c = Cell(r, 2);
+                var m = CodeCell.Match(a);
+                bool terms = IsTermList(b), name = b.Contains(" ") && b.Length >= 8 && !terms && !IsCategory(b);
+                if (m.Success || name)
+                {
+                    // 번호 없는 상품명 줄은 다른 상품이므로 앞 상품번호에 붙이지 않음
+                    string code = m.Success ? m.Groups[2].Value.PadLeft(4, '0') : "";   // 엑셀이 앞자리 0을 지운 번호 (696 → 0696)
+                    if (cur == null || cur.Code != code || cur.Kws.Count > 0 || cur.Terms.Count > 0) { cur = new Block { Code = code }; blocks.Add(cur); }
+                    if (name) cur.Names.Add(b);
+                }
+                if (cur == null) continue;
+                long vol = num(Cell(r, 3)), tot = num(Cell(r, 4));
+                if (c.Length >= 2 && vol >= 0) cur.Kws.Add(new BookKw { w = c, v = vol, t = tot, c = "" });
+                if (terms) cur.Terms.AddRange(b.Split(',').Select(x => Regex.Replace(x, @"\s+", " ").Trim()).Where(x => x.Length >= 2 && x.Length <= 30));
+            }
+            // 검색어가 이 상품명에는 없고 바로 다음 상품명에만 있으면 다음 상품 것
+            for (int i = 0; i + 1 < blocks.Count; i++)
+            {
+                string here = key(string.Concat(blocks[i].Names)), next = key(string.Concat(blocks[i + 1].Names));
+                var move = blocks[i].Kws.Where(k => !here.Contains(key(k.w)) && next.Contains(key(k.w))).ToList();
+                foreach (var k in move) { blocks[i].Kws.Remove(k); blocks[i + 1].Kws.Add(k); }
+            }
+            foreach (var bl in blocks)
+            {
+                foreach (var mk in new[] { "n", "c" })
+                {
+                    if (mk == "n" ? bl.Kws.Count + bl.Names.Count == 0 : bl.Terms.Count == 0) continue;
+                    BookTopic t; string tk = mk + ":" + bl.Code;
+                    if (!topics.TryGetValue(tk, out t)) { t = new BookTopic { m = Mark, mk = mk, cat = src }; if (bl.Code != "") t.codes.Add(bl.Code); topics[tk] = t; }
+                    if (mk == "n")
+                    {
+                        foreach (var n in bl.Names) if (!t.names.Contains(n)) { t.names.Add(n); nameN++; }
+                        foreach (var k in bl.Kws) if (!t.kws.Any(x => x.w == k.w)) { t.kws.Add(k); kwN++; }
+                    }
+                    else foreach (var w in bl.Terms) if (!t.kws.Any(x => x.w == w)) { t.kws.Add(new BookKw { w = w, v = 0, t = -1, c = "" }); kwN++; }
+                }
+            }
         }
 
         // 넣은 판매 자료의 상품명 단어 → 나온 횟수 (상품명 단어 순서에 반영)

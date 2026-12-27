@@ -85,7 +85,7 @@ namespace SalesTool
             string code = job.Code ?? "";
             string nameKey = Key(job.Name);
             bool specific = SpecificPersona.IsMatch(job.Name ?? "");
-            Action<BookKw, bool> add = (k, mine) =>
+            Action<BookKw, bool, bool> add = (k, mine, sheet) =>
             {
                 string kk = Key(k.w);
                 if (kk.Length < 2 || k.c == "해시태그" || k.c == "광고브랜드" || Naming.IsKnownBrand(k.w ?? "")) return;
@@ -94,7 +94,7 @@ namespace SalesTool
                 KwRow r;
                 if (!res.TryGetValue(kk, out r)) { r = new KwRow { Word = (k.w ?? "").Trim(), Volume = k.v, Total = k.t, Mentioned = true, FromBook = true }; res[kk] = r; }
                 if (mine) r.BookMine = true;
-                if (k.c == "오타") r.Typo = true;
+                if (k.c == "오타" || (sheet && mine && Naming.IsNearTypo(k.w ?? "", seed ?? ""))) r.Typo = true;   // 키워드 정리 엑셀은 분류가 없어 시작 단어와 견줘 봄
                 if (k.c == "광고" && k.o > 0) r.BookProven = true;
                 if (k.v > r.Volume) r.Volume = k.v;
                 if (r.Total < 0 && k.t >= 0) r.Total = k.t;
@@ -103,11 +103,13 @@ namespace SalesTool
             foreach (var t in d.topics)
             {
                 bool mine = t.codes != null && t.codes.Any(c => c == code || (BaseCode(code).Length >= 4 && BaseCode(c) == BaseCode(code)));
+                bool sheet = t.m == SalesBookImport.Mark;
+                if (sheet && t.mk == "c" && (!mine || (t.kws ?? new List<BookKw>()).All(k => string.IsNullOrEmpty(k.c)))) continue;   // 나열한 쿠팡 검색어(남의 상표가 섞임)는 쿠팡 검색어로만, 상품명 후보로는 안 씀
                 foreach (var k in t.kws ?? new List<BookKw>())
                 {
-                    if (mine) { add(k, true); continue; }
+                    if (mine) { add(k, true, sheet); continue; }
                     string kk = Key(k.w);
-                    if (k.c == "오타") { if (Naming.IsNearTypo(k.w ?? "", seed ?? "")) add(k, false); continue; }
+                    if (k.c == "오타") { if (Naming.IsNearTypo(k.w ?? "", seed ?? "")) add(k, false, sheet); continue; }
                     string core = cores.FirstOrDefault(c => kk.Contains(c) && kk != c);
                     if (core == null) continue;
                     string mod = kk.Replace(core, "");
@@ -116,7 +118,7 @@ namespace SalesTool
                     if (Persona.IsMatch(mod)) ok = nameKey.Contains(mod) || (!specific && AdultPersona.IsMatch(mod));   // 대상 말: msgood 상품명에 있거나, 대상이 정해지지 않은 상품의 일반 성인 대상만
                     else if (Regex.IsMatch(mod, @"\d") && !Regex.IsMatch(mod, "^([2-7]0대)+$")) ok = mod.Length >= 2 && text.Contains(mod);   // 숫자 든 말(100억·1200)은 상품에 그대로 있어야
                     else ok = (mod.Length >= 2 && text.Contains(mod)) || General.IsMatch(mod);                         // 균 이름·원료(두 글자 이상)는 상품에 있어야, 시간대 말은 그대로
-                    if (ok) add(k, false);
+                    if (ok) add(k, false, sheet);
                 }
             }
             // 다른 상품 묶음에서만 온 말은 여러 묶음에 나온 것·경쟁비 좋은 것 순으로 20개까지
