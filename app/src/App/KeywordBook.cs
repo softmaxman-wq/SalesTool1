@@ -75,6 +75,19 @@ namespace SalesTool
             BookKw r; return index.TryGetValue(Key(word), out r) ? r : null;
         }
 
+        // 키워드 정리 엑셀에서 이 상품번호에 직접 적은 상품명의 낱말과 이웃한 두 낱말을 붙인 말 (잦은 방귀 → 잦은방귀, 람노스 유산균 → 람노스유산균)
+        public static List<string> NameWords(Job job)
+        {
+            var res = new List<string>(); var pairs = new List<string>(); string code = job.Code ?? "";
+            foreach (var t in (Data.topics ?? new List<BookTopic>()).Where(x => x.m == SalesBookImport.Mark && x.mk == "n" && x.codes != null && x.codes.Any(c => c == code || (BaseCode(code).Length >= 4 && BaseCode(c) == BaseCode(code)))))
+                foreach (var n in t.names ?? new List<string>())
+                {
+                    var w = Regex.Split(n.Trim(), @"\s+").Where(x => x.Length > 0).ToList();
+                    for (int i = 0; i < w.Count; i++) { res.Add(w[i]); if (i + 1 < w.Count) pairs.Add(w[i] + w[i + 1]); }
+                }
+            return res.Concat(pairs).Where(x => Key(x).Length >= 3 && Key(x).Length <= 12 && Regex.IsMatch(x, "[가-힣]")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         // 이 상품에 쓸 사전 검색어 (FromBook = true, 같은 상품번호 묶음이면 BookMine)
         public static List<KwRow> Candidates(Job job, string seed, string coreWord)
         {
@@ -94,6 +107,7 @@ namespace SalesTool
                 KwRow r;
                 if (!res.TryGetValue(kk, out r)) { r = new KwRow { Word = (k.w ?? "").Trim(), Volume = k.v, Total = k.t, Mentioned = true, FromBook = true }; res[kk] = r; }
                 if (mine) r.BookMine = true;
+                if (mine && sheet) r.Picked = true;
                 if (k.c == "오타" || (sheet && mine && Naming.IsNearTypo(k.w ?? "", seed ?? ""))) r.Typo = true;   // 키워드 정리 엑셀은 분류가 없어 시작 단어와 견줘 봄
                 if (k.c == "광고" && k.o > 0) r.BookProven = true;
                 if (k.v > r.Volume) r.Volume = k.v;

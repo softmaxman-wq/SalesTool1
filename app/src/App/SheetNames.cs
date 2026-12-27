@@ -39,6 +39,7 @@ namespace SalesTool
 
         // ── 공통 낱말로 쪼개기
         static readonly string[] CommonRoots = { "영양제", "보조제", "보충제", "철분제", "다이어트", "음식", "유산균", "분말", "가루", "파우더", "캡슐", "스틱", "젤리", "오일", "추출물", "효소", "고함량", "식물성", "프리미엄", "떨림", "저림" };
+        public static bool IsCommon(string key) { return CommonRoots.Contains(key); }
         const string OneLetter = "눈손발뼈간위뇌";
 
         public static List<string> Split(string word, IList<string> roots, HashSet<string> real, Func<string, bool> keepWhole)

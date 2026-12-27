@@ -807,15 +807,59 @@ namespace SalesTool
                     {
                         if (ex.Total < 0 && b.Total >= 0) ex.Total = b.Total;
                         if (ex.Volume <= 0) ex.Volume = b.Volume;
-                        if (ex.Excluded == null) { ex.FromBook = true; ex.BookMine = b.BookMine; ex.BookProven = b.BookProven; ex.Mentioned = true; if (b.Typo) ex.Typo = true; }
+                        if (ex.Excluded == null) { ex.FromBook = true; ex.BookMine = b.BookMine; ex.BookProven = b.BookProven; ex.Picked = b.Picked; ex.Mentioned = true; if (b.Typo) ex.Typo = true; }
                         continue;
                     }
                     rows.Add(b);
                 }
             }
             catch { }
+            try { await AddPickedNameWords(job, rows, ad, fullRel, seed, step); } catch { }
             job.Keywords = rows;
             showTab("review");
+        }
+
+        // 키워드 정리 엑셀에 상품명만 적어 둔 상품: 그 상품명의 낱말 중 실제로 찾는 사람이 있고(월 100 이상) 이 상품에 맞는 말을 후보에 넣음
+        //  검색량은 검색광고로만 확인 (네이버 쇼핑은 더 읽지 않음). 강한 변형어(유싼뀬)는 검색량이 없어 빠짐
+        static async Task AddPickedNameWords(Job job, List<KwRow> rows, SearchAd ad, Dictionary<string, long> fullRel, string seed, Action<string> step)
+        {
+            var words = KeywordBook.NameWords(job);
+            if (words.Count == 0) return;
+            string seedK = Key(seed.Split(' ')[0]), coreK = Key(CategoryCoreWord(job) ?? ""), text = Key((job.Name ?? "") + " " + (job.OcrText ?? ""));
+            var typos = new HashSet<string>(words.Where(w => Naming.IsNearTypo(w, seedK) || (coreK.Length >= 3 && Naming.IsNearTypo(w, coreK))).Select(Key));
+            var rel = new HashSet<string>(fullRel.Keys.Select(Key));
+            var bad = rows.Where(r => r.Excluded == "브랜드" || r.Excluded == "인물").Select(r => Key(r.Word)).Where(x => x.Length >= 2).ToList();
+            Func<string, bool> fits = w =>
+            {
+                string k = Key(w);
+                if (bad.Any(k.Contains) || Naming.IsKnownBrand(w) || SheetNames.IsCommon(k) || !PoolWordOk(job, w, typos.Contains(k), true)) return false;
+                return typos.Contains(k) || (seedK.Length >= 2 && k.Contains(seedK) && k != seedK) || (coreK.Length >= 2 && k.Contains(coreK) && k != coreK) || Naming.IsConcern(w) || rel.Contains(k) || (k.Length >= 4 && text.Contains(k));
+            };
+            words = words.Where(fits).ToList();
+            var vol = new Dictionary<string, long>();
+            foreach (var w in words)
+            {
+                var r = rows.FirstOrDefault(x => Key(x.Word) == Key(w)); var b = KeywordBook.Find(w); long v;
+                if (r != null && r.Volume > 0) vol[Key(w)] = r.Volume; else if (b != null) vol[Key(w)] = b.v; else if (fullRel.TryGetValue(w, out v)) vol[Key(w)] = v;
+            }
+            var ask = words.Where(w => !vol.ContainsKey(Key(w))).Take(75).ToList();
+            if (ask.Count > 0) step("3/6 엑셀에 적은 상품명 낱말의 검색량 확인 중... (" + ask.Count + "개)");
+            for (int i = 0; i < ask.Count; i += 25)
+            {
+                var part = ask.Skip(i).Take(25).ToList();
+                try { foreach (var kv in await Task.Run(() => ad.Volumes(part, (d, n) => { }, () => false))) vol[Key(kv.Key)] = kv.Value.Total; } catch { }
+            }
+            foreach (var w in words)
+            {
+                long v; if (!vol.TryGetValue(Key(w), out v) || v < Naming.RestMinVolume || v > 100000) continue;
+                var ex = rows.FirstOrDefault(r => Key(r.Word) == Key(w)); var b = KeywordBook.Find(w);
+                if (ex == null) { ex = new KwRow { Word = w, Volume = v }; rows.Add(ex); }
+                else if (ex.Excluded != null) continue;
+                if (ex.Volume <= 0) ex.Volume = v;
+                if (ex.Total < 0 && b != null) ex.Total = b.t;
+                ex.FromBook = ex.BookMine = ex.Picked = ex.Mentioned = true;
+                if (typos.Contains(Key(w))) ex.Typo = true;
+            }
         }
 
         // 포장의 건강기능식품 표시 글자 (글자 인식이 '칸강기능식등'·'건강기능식풍'처럼 읽어도)
@@ -1315,9 +1359,11 @@ namespace SalesTool
                 long wt; if (t < 0 && job.WordTotals != null && job.WordTotals.TryGetValue(k, out wt)) t = wt;
                 if (v < Naming.MinVolume) return;   // 검색량이 있는 말만 (억지 변형어는 여기서 빠짐)
                 var c = new SheetNames.Cand { Word = w, Volume = v, Ratio = t >= 0 ? t / (double)v : double.MaxValue, Role = SheetNames.RoleOf(w, r.Typo) };
-                c.Tier = SheetNames.TierOf(c.Ratio); res[k] = c;
+                c.Tier = SheetNames.TierOf(c.Ratio);
+                if (r.Picked) c.Tier = c.Ratio <= 3 || c.Ratio == double.MaxValue ? 0 : Math.Min(c.Tier, 1);   // 사장님이 이 상품에 직접 고른 말은 먼저
+                res[k] = c;
             };
-            foreach (var r in job.Keywords.Skip(1)) add(r, r.Typo || r.FromBook || r.Pool);
+            foreach (var r in job.Keywords.Skip(1)) add(r, r.Typo || r.FromBook || r.Pool || r.Picked);
             foreach (var r in job.Concern ?? new List<KwRow>()) add(r, true);
             foreach (var r in job.Related ?? new List<KwRow>()) add(r, false);
             if (pro) foreach (var t in StoreStyle.BlueWords(job))   // 배율 4 미만으로 확인된 유산균 조합어 (상품에 근거가 있는 것만)
