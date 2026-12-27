@@ -53,6 +53,87 @@ namespace SalesTool
             return Regex.IsMatch(Regex.Replace(w ?? "", @"\s+", ""), "유산균|바이오틱스|비피더스|락토|프로바이오");
         }
 
+        // 쿠팡 #1 샵 전용: 상품의 원료·카테고리와 진짜 관련된 질병명 시드 생성
+        static List<string> RelatedDiseaseSeeds(Job job, string centerCore)
+        {
+            var res = new List<string>();
+            string primary = (job.Name ?? "") + " " + (job.Seed ?? "") + " " + (job.CatPath ?? "") + " " + (job.NaverCatName ?? "") + " " + (centerCore ?? "");
+            string full = primary + " " + (job.OcrText ?? "");
+
+            var map = new (string pat, string[] diseases)[]
+            {
+                ("유산균|프로바이오틱스|프리바이오틱스|신바이오틱스|포스트바이오틱스|비피더스|락토바실러스|낙산균",
+                    new[] { "변비", "만성변비", "설사", "장염", "과민성대장증후군", "과민성장증후군", "복부팽만", "소화불량", "역류성식도염", "위염", "헬리코박터", "아토피", "변비약", "설사약", "장염약" }),
+                ("질유산균|질유래|여성유산균|질건강|리스펙타",
+                    new[] { "질염", "칸디다질염", "세균성질염", "방광염", "질건조증", "질염약", "질염영양제" }),
+                ("다이어트|체지방|가르시니아|카테킨|시서스|락토페린|애사비|사과초모|bnr17|비에날|콜레우스|잔티젠|모로실",
+                    new[] { "비만", "복부비만", "내장지방", "고도비만", "대사증후군", "지방간", "다이어트약", "식욕억제제", "비만약" }),
+                ("쏘팔메토|전립선|옥타코사놀|로르산",
+                    new[] { "전립선비대증", "전립선염", "전립선질환", "요실금", "배뇨장애", "전립선비대증약", "전립선비대증영양제", "전립선염약" }),
+                ("오메가3|오메가쓰리|알티지|rtg|크릴오일|폴리코사놀|코큐텐|코엔자임|나토키나제|혈행|혈압|콜레스테롤|홍국",
+                    new[] { "고지혈증", "고혈압", "동맥경화", "혈전", "이상지질혈증", "고콜레스테롤", "중성지방", "안구건조증", "협심증", "심근경색", "뇌졸중", "고지혈증영양제", "고혈압영양제", "고지혈증약", "고혈압약" }),
+                ("밀크씨슬|실리마린|간건강|간영양제|우르소|헛개|아티초크",
+                    new[] { "지방간", "알코올성지방간", "비알코올성지방간", "간염", "간경화", "간경변", "간질환", "만성피로증후군", "지방간영양제", "지방간약", "간장약" }),
+                ("루테인|지아잔틴|아스타잔틴|빌베리|눈건강|눈영양제|안구",
+                    new[] { "황반변성", "백내장", "녹내장", "안구건조증", "노안", "비문증", "결막염", "야맹증", "안구건조증영양제", "황반변성영양제", "백내장영양제", "녹내장영양제" }),
+                ("관절|연골|보스웰리아|콘드로이친|msm|식이유황|글루코사민|초록입홍합|홍화씨|칼슘|비타민d|비타민D|마그네슘칼슘|뼈건강",
+                    new[] { "관절염", "퇴행성관절염", "류마티스관절염", "골다공증", "골감소증", "골절", "무릎통증", "관절통", "오십견", "연골연화증", "허리디스크", "관절염약", "관절염영양제", "골다공증약", "골다공증영양제", "골절영양제" }),
+                ("혈당|당뇨|바나바|여주|돼지감자|카무트|코로솔산|이눌린|구아바",
+                    new[] { "당뇨", "당뇨병", "고혈당", "당화혈색소", "인슐린저항성", "임신성당뇨", "대사증후군", "당뇨약", "당뇨영양제", "혈당약" }),
+                ("비염|면역|프로폴리스|아연|베타글루칸|도라지|배도라지|기관지|호흡기|에키네시아|엘더베리",
+                    new[] { "비염", "알레르기비염", "축농증", "구내염", "인후염", "편도염", "기관지염", "천식", "감기", "독감", "비염약", "비염영양제", "구내염약", "축농증약" }),
+                ("탈모|비오틴|맥주효모|어성초|판토텐산|모발",
+                    new[] { "탈모", "원형탈모", "정수리탈모", "여성탈모", "산후탈모", "지루성두피염", "모낭염", "탈모약", "탈모영양제" }),
+                ("마그네슘|테아닌|멜라토닌|수면|스트레스|아슈와간다|락티움|발레리안|감태",
+                    new[] { "불면증", "수면장애", "눈떨림", "안면경련", "편두통", "근육경련", "하지불안증후군", "공황장애", "우울증", "불안장애", "불면증약", "불면증영양제", "수면유도제" }),
+                ("감마리놀렌산|달맞이꽃|보라지|갱년기|석류|백수오|이소플라본|회화나무|피크노제놀",
+                    new[] { "생리통", "월경전증후군", "생리불순", "갱년기증후군", "갱년기장애", "안면홍조", "골다공증", "아토피", "질건조증", "생리통약", "갱년기약", "갱년기영양제" }),
+                ("위건강|양배추|매스틱|카베진|소화효소|효소|위장|그린세라|스페인감초",
+                    new[] { "위염", "만성위염", "역류성식도염", "위궤양", "십이지장궤양", "소화불량", "속쓰림", "헬리코박터", "위경련", "위염약", "역류성식도염약", "소화제" }),
+                ("철분|엽산|비타민b12|비타민B12|빈혈",
+                    new[] { "빈혈", "철결핍성빈혈", "어지럼증", "기립성저혈압", "만성피로증후군", "빈혈약", "빈혈영양제" }),
+                ("비타민c|비타민C|글루타치온|콜라겐|히알루론산|피부|세라마이드|엘라스틴|리포좀",
+                    new[] { "기미", "주근깨", "여드름", "아토피", "건선", "습진", "피부염", "안면홍조", "구내염", "기미약", "여드름영양제" }),
+                ("아르기닌|마카|야관문|활력|시트룰린|트리뷸러스|아연마카",
+                    new[] { "발기부전", "만성피로증후군", "무기력증", "수족냉증", "고혈압", "발기부전약" }),
+                ("기억력|포스파티딜세린|은행잎|징코|뇌건강|인지력|치매",
+                    new[] { "치매", "경도인지장애", "건망증", "이명", "어지럼증", "뇌졸중", "수족냉증", "치매예방약", "이명약" }),
+                ("크랜베리|요로|방광|디만노스",
+                    new[] { "방광염", "요로감염", "질염", "요실금", "방광염약", "방광염영양제" }),
+                ("갑상선|셀레늄|요오드",
+                    new[] { "갑상선기능저하증", "갑상선기능항진증", "갑상선염", "갑상선결절", "갑상선영양제" }),
+                ("통풍|타트체리|요산",
+                    new[] { "통풍", "고요산혈증", "관절염", "불면증", "통풍약", "통풍영양제" }),
+                ("비타민b|비타민B|멀티비타민|종합비타민|활성비타민",
+                    new[] { "만성피로증후군", "구내염", "무기력증", "신경통", "근육통", "빈혈", "구내염약" })
+            };
+
+            var matched = new List<string>();
+            Action<string> scan = txt =>
+            {
+                foreach (var entry in map)
+                {
+                    if (Regex.IsMatch(txt, entry.pat, RegexOptions.IgnoreCase))
+                        foreach (var d in entry.diseases)
+                            if (!matched.Contains(d)) matched.Add(d);
+                }
+            };
+            scan(primary);
+            if (matched.Count == 0) scan(full);
+
+            string core = (centerCore ?? "").Trim();
+            foreach (var d in matched)
+            {
+                if (!res.Contains(d)) res.Add(d);
+                if (core.Length >= 2 && !d.Contains("약") && !d.Contains("영양제") && (core.Length + 1 + d.Length) <= 20)
+                {
+                    string combo = core + " " + d;
+                    if (!res.Contains(combo)) res.Add(combo);
+                }
+            }
+            return res;
+        }
+
         // 어떤 영양제에나 붙일 수 있는 종류 말 (아연영양제·아연보충제)
         static readonly HashSet<string> GenericType = new HashSet<string> { "영양제", "보충제", "영양보충제", "건강식품", "서플리먼트" };
 
@@ -1452,6 +1533,15 @@ namespace SalesTool
                         }
                         if (fb.Length >= 2 && fb.Length <= 20 && !celebSeedKeywords.Contains(fb)) celebSeedKeywords.Add(fb);
                     }
+                    // 이 상품 원료·카테고리와 진짜 관련된 질병명 시드 생성 (#1 질병명 샵 전용)
+                    var diseaseSeedKeywords = RelatedDiseaseSeeds(job, centerCore);
+                    var diseaseSeedSet = new HashSet<string>(diseaseSeedKeywords.Select(TagClean.Key));
+                    foreach (var dw in diseaseSeedKeywords)
+                    {
+                        if (!cand.Any(x => x.Key.Equals(dw, StringComparison.OrdinalIgnoreCase)))
+                            cand.Add(new KeyValuePair<string, long>(dw, 0));
+                    }
+
                     foreach (var cw in celebSeedKeywords)
                     {
                         if (!cand.Any(x => x.Key.Equals(cw, StringComparison.OrdinalIgnoreCase)))
@@ -1477,8 +1567,8 @@ namespace SalesTool
                             volMap[SearchAd.Clean(r.Word)] = Math.Max(volMap.ContainsKey(SearchAd.Clean(r.Word)) ? volMap[SearchAd.Clean(r.Word)] : 0, r.Volume);
                     }
 
-                    // 추가 검색어 후보들의 검색량도 조회하여 월간검색량 30 초과 확보
-                    var unkWords = celebSeedKeywords.Concat(cand.Select(x => x.Key)).Concat(tags).Concat(extra).Where(w => !volMap.ContainsKey(SearchAd.Clean(w)) && w.Length >= 2 && w.Length <= 20).Distinct(StringComparer.OrdinalIgnoreCase).Take(250).ToList();
+                    // 추가 검색어 후보들의 검색량도 조회하여 월간검색량 30 초과 확보 (관련 질병명 시드 최우선 조회)
+                    var unkWords = diseaseSeedKeywords.Concat(celebSeedKeywords).Concat(cand.Select(x => x.Key)).Concat(tags).Concat(extra).Where(w => !volMap.ContainsKey(SearchAd.Clean(w)) && w.Length >= 2 && w.Length <= 20).Distinct(StringComparer.OrdinalIgnoreCase).Take(280).ToList();
                     if (unkWords.Count > 0)
                     {
                         try
@@ -1594,17 +1684,28 @@ namespace SalesTool
                         .OrderByDescending(w => volMap.ContainsKey(SearchAd.Clean(w)) ? volMap[SearchAd.Clean(w)] : 0)
                         .ToList();
 
-                    // ── [쿠팡 #1 샵]: 질병 및 치료제 위험 키워드 전자동 즉시 주입 (월간검색량 > 30 필수, 검색량 내림차순)
+                    // ── [쿠팡 #1 샵]: 이 상품과 진짜 관련된 질병명 전용 (일반 상품명 키워드 배제, 월간검색량 > 30 내림차순)
+                    Func<string, bool> isTrueDisease = w =>
+                    {
+                        string k = Key(w);
+                        if (diseaseSeedSet.Contains(TagClean.Key(w))) return true;
+                        if (Naming.IsDisease(w) || TagClean.Disease(w) || Naming.IsMedicine(w)) return true;
+                        return Regex.IsMatch(k, @"(치료|처방|완치|예방|약국|질환|증후군|통증|염증|비대증|건조증|불면증|골다공증|관절염|고혈압|고지혈|동맥경화|지방간|당뇨|탈모|변비|설사|장염|위염|역류성|질염|방광염|비염|축농증|아토피|백내장|녹내장|황반변성|전립선염|요실금|치질|통풍|빈혈|생리통|편두통|구내염|인후염|대상포진|수족냉증|골절|류마티스|갑상선|이명|어지럼증|치매|기미|여드름|발기부전|비만|소화불량|속쓰림|복부팽만)");
+                    };
                     var diseaseWords = cand.Select(x => x.Key)
-                        .Where(w => w.Length >= 2 && w.Length <= 20 && volMap.ContainsKey(SearchAd.Clean(w)) && volMap[SearchAd.Clean(w)] > 30)
-                        .Where(relevant)   // 홍화씨유 상품에 '다이어트'처럼 상품과 관계없는 말은 빼고
-                        .Where(w => {
-                            string rk = riskWhy(w);
-                            return rk == "질병·치료" || rk == "의약품" || Regex.IsMatch(w, @"(치료|효능|효과|약|처방|예방|염|증상|통증|개선|골다공증|관절염|골절|혈압|혈행|혈관|다이어트|당뇨|피부|비염|탈모)");
-                        })
+                        .Where(w => !string.IsNullOrWhiteSpace(w) && w.Length >= 2 && w.Length <= 20)
+                        .Where(w => volMap.ContainsKey(SearchAd.Clean(w)) && volMap[SearchAd.Clean(w)] > 30)
+                        .Where(w => !otherBrand(w) && !TagClean.Person(w) && !celebRe.IsMatch(w))
+                        .Where(w => TagClean.Ok(w))
+                        .Where(isTrueDisease)
+                        .Where(w => diseaseSeedSet.Contains(TagClean.Key(w)) || relevant(w) || (personaFits(w) && rowByKey.ContainsKey(Key(w))))
                         .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .OrderByDescending(w => volMap[SearchAd.Clean(w)])
+                        .OrderByDescending(w => diseaseSeedSet.Contains(TagClean.Key(w)) ? 1 : 0)
+                        .ThenByDescending(w => volMap[SearchAd.Clean(w)])
                         .ToList();
+                    // 만약 API 제한 등으로 월검색량 조회가 안 된 경우에도 관련 질병명 시드로 최소 확보 (일반 상품명 키워드 금지)
+                    if (diseaseWords.Count == 0 && diseaseSeedKeywords.Count > 0)
+                        diseaseWords = diseaseSeedKeywords.Where(w => w.Length >= 2 && w.Length <= 20 && TagClean.Ok(w)).Take(20).ToList();
                     job.DiseaseWords = diseaseWords;
 
                     // 5) 20개가 안 될 때만: 쿠팡 자동완성에 실제로 나온 검색어 (네이버 검색량 기록은 없어도 쿠팡에서 사람들이 치는 말)
@@ -1624,14 +1725,8 @@ namespace SalesTool
 
                     var tags1 = new List<string>();
                     var seen1 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    // 1순위: 질병·치료 위험키워드 우선 꽉 채우기
+                    // 쿠팡 #1 샵은 오직 이 상품과 진짜 관련된 질병명만 채움 (일반 상품명 키워드로 채우지 않음!)
                     foreach (var w in diseaseWords) { if (tags1.Count >= 20) break; if (seen1.Add(w)) tags1.Add(w); }
-                    // 2순위: 20개 미달 시 월검색수 > 30 내림차순 보충 (상품명 안전단어 제외, 선을 넘나드는 연관/효능 키워드)
-                    foreach (var w in semiSafePool) { if (tags1.Count >= 20) break; if (seen1.Add(w)) tags1.Add(w); }
-                    // 3순위: 무조건 20개 꽉 채우기 (emergencyPool)
-                    foreach (var w in emergencyPool) { if (tags1.Count >= 20) break; if (seen1.Add(w)) tags1.Add(w); }
-                    // 4순위: 그래도 20개가 안 되면 쿠팡 자동완성 실제 검색어로 (앞 샵이 안 쓴 말 먼저)
-                    foreach (var w in autoPool.Where(x => true).Concat(autoPool)) { if (tags1.Count >= 20) break; if (seen1.Add(w)) tags1.Add(w); }
 
                     // ── [쿠팡 #2 샵]: 유명인·의사·약사 + 브랜드명·상품명 키워드 전자동 즉시 주입 (월간검색량 > 30 필수, 검색량 내림차순)
                     // 노인, 수험생, 여자, 남자 등 일반 대상군은 엄격 배제!
@@ -1781,9 +1876,10 @@ namespace SalesTool
                     var own = KeywordBook.CoupangTerms(job).Select(t => Regex.Replace(t ?? "", @"\s+", " ").Trim()).Where(ownOk).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
                     if (own.Count > 0)
                     {
-                        Func<List<string>, int, List<string>> mix = (lst, s) => own.Where((t, i) => i % 3 == s).Concat(lst).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
-                        tags1 = mix(tags1, 0); tags2 = mix(tags2, 1); tags3 = mix(tags3, 2);
-                        job.Results.Add("쿠팡 검색어: 이 PC 키워드 세팅의 검색어 " + own.Count + "개를 샵 #1·#2·#3 앞쪽에 나눠 넣었습니다");
+                        // #1 은 질병명 전용 샵이므로 일반 키워드 세팅(own)은 #2·#3 에만 나눠 넣음
+                        Func<List<string>, int, List<string>> mix = (lst, s) => own.Where((t, i) => i % 2 == s).Concat(lst).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+                        tags2 = mix(tags2, 0); tags3 = mix(tags3, 1);
+                        job.Results.Add("쿠팡 검색어: 이 PC 키워드 세팅의 검색어 " + own.Count + "개를 샵 #2·#3 앞쪽에 나눠 넣었습니다");
                     }
 
                     // Job 객체에 3개 쿠팡 샵 태그 각각 저장
@@ -1836,7 +1932,7 @@ namespace SalesTool
                     if (tparent != null && (tparent.EndsWith(">영양제") || tparent.EndsWith(">건강식품"))) tparent = null;
                     if (tleaf != null)
                     {
-                        var needCheck = tags1.Concat(tags3).Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(refill.Where(hasVol).Take(40))
+                        var needCheck = tags3.Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(refill.Where(hasVol).Take(40))
                             .Where(t => !string.IsNullOrWhiteSpace(t) && !hasCore(t) && !catOk.ContainsKey(Key(t)))
                             .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(volOf).Take(12).ToList();
                         for (int ci = 0; ci < needCheck.Count; ci++)
@@ -1856,14 +1952,16 @@ namespace SalesTool
                     string tagText = (job.Name ?? "") + " " + (job.OcrText ?? "");
                     Func<string, bool> quality = t => { if ((hasCore(t) && !TagClean.OffTopic(t, coreTerms, tagText, false)) || ownKeys.Contains(TagClean.Key(t))) return true;   // 이 PC 키워드 세팅에 직접 적은 말은 그대로
                                                         bool ok; return catOk.TryGetValue(Key(t), out ok) && ok; };
-                    var droppedLow = tags1.Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(tags3).Where(t => !quality(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var droppedLow = tags2.Where(t => !personSet.Contains(TagClean.Key(t))).Concat(tags3).Where(t => !quality(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (droppedLow.Count > 0) job.Results.Add("쿠팡 검색어: 이 상품을 찾는 말이 아니라서 뺌 — " + string.Join(", ", droppedLow.Take(15)));
                     refill = refill.Where(quality).ToList();
                     var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
+                    var diseaseSet = new HashSet<string>(diseaseWords.Select(TagClean.Key));
+                    Func<string, bool> keep1 = t => !TagClean.HasToken(t, typoToks) && !TagClean.Person(t) && (diseaseSet.Contains(TagClean.Key(t)) || Naming.IsDisease(t) || TagClean.Disease(t) || Naming.IsMedicine(t));
                     Func<string, bool> keepSafe = t => hasVol(t) && quality(t) && !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
                     Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks) && ((personSet.Contains(TagClean.Key(t)) && !TagClean.OffTopic(t, coreTerms, tagText, true)) || quality(t));
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
-                    tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
+                    tags1 = TagClean.Build(tags1, keep1, diseaseWords, new HashSet<string>(tags2.Select(TagClean.Key)));
                     tags3 = TagClean.Build(tags3, keepSafe, refill, new HashSet<string>(tags1.Concat(tags2).Select(TagClean.Key)));
                     // 상품과 안 맞는 말 마지막 거르기 (종근당 쏘팔메토 120캡슐에 '쏘팔메토 60캡슐'·'쏘팔메토1000MG'·'쏘팔메토 옥타코사놀')
                     //  #1·#3 은 다른 회사 브랜드 앞부분('일양 쏘팔메토' ← 일양약품쏘팔메토)도 뺌. 이 PC 키워드 세팅의 말은 그대로
@@ -1874,7 +1972,8 @@ namespace SalesTool
                     Func<string, bool> brandHead = t => t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => headOf(Key(x)))
                         .Any(tk => tk.Length >= 2 && !nameKF.Contains(tk) && !ocrKF.Contains(tk) && brandKeys.Any(b => b.StartsWith(tk)));
                     Func<string, bool> specOk = t => ownKeys.Contains(TagClean.Key(t)) || (numsOk(Regex.Replace(t, @"\d0대|\d세대", "")) && fits(t));
-                    var specDrop = tags1.Concat(tags3).Where(t => !specOk(t) || (!ownKeys.Contains(TagClean.Key(t)) && brandHead(t))).Concat(tags2.Where(t => !specOk(t))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    Func<string, bool> specOk1 = t => diseaseSet.Contains(TagClean.Key(t)) ? numsOk(Regex.Replace(t, @"\d0대|\d세대", "")) : specOk(t);
+                    var specDrop = tags1.Where(t => !specOk1(t) || brandHead(t)).Concat(tags3.Where(t => !specOk(t) || (!ownKeys.Contains(TagClean.Key(t)) && brandHead(t)))).Concat(tags2.Where(t => !specOk(t))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (specDrop.Count > 0)
                     {
                         tags1 = tags1.Where(t => !specDrop.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();

@@ -959,12 +959,12 @@ namespace SalesTool
                 }
             });
 
-            var btnShop1Fill = Btn("⚡ 질병·치료 20개 재주입", () =>
+            var btnShop1Fill = Btn("⚡ 관련 질병명 재주입", () =>
             {
                 if (job.CoupangTags1 != null && job.CoupangTags1.Count > 0)
                 {
                     tagsBox.Text = string.Join(", ", job.CoupangTags1);
-                    Status("쿠팡 #1에 질병·치료 위험키워드 20개를 자동 주입했습니다.");
+                    Status("쿠팡 #1에 관련 질병명 키워드를 자동 주입했습니다.");
                 }
             });
 
