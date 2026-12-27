@@ -394,6 +394,10 @@ namespace SalesTool
             onceTimer.Tick += (s, e) => RedoProbioticsOnce();
             onceTimer.Start();
 
+            // 코드를 넣어 둔 PC: 업데이트에 새로 온 잠근 키워드 자료를 저절로 넣음
+            try { string km = await Task.Run(() => KeywordPack.ApplyIfNew()); if (km != null) { StockLog(km); Phone("새 키워드 자료를 넣었습니다. " + km); } }
+            catch (Exception ex) { StockLog("※ 잠근 키워드 자료를 못 넣음: " + ex.Message); }
+
             // 켜자마자 새 버전부터 확인 (상품을 만들다 멈추는 문제가 있어도 고친 버전이 먼저 들어오게)
             Status("새 버전 확인 중...");
             try { var chk = CheckUpdateWhenIdleAsync(); await Task.WhenAny(chk, Task.Delay(15000)); if (updating) await Task.WhenAny(chk, Task.Delay(180000)); } catch { }   // 업데이트 받는 중이면 끝날 때까지 (성공하면 다시 켜짐)
@@ -1575,6 +1579,30 @@ namespace SalesTool
         }
 
         // ── 품절·판매
+        // 잠근 키워드 자료의 코드 입력 (한 번만). 맞으면 이 PC에만 들어가고, 다음 자료는 업데이트로 저절로 들어감
+        async void EnterPackCode()
+        {
+            string code = null;
+            using (var d = new Form { Text = "키워드 자료 코드 넣기", ClientSize = new Size(440, 130), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false })
+            {
+                var box = new TextBox { Location = new Point(16, 48), Width = 408 };
+                var ok = new Button { Text = "넣기", Location = new Point(268, 88), Size = new Size(75, 28), DialogResult = DialogResult.OK };
+                var no = new Button { Text = "취소", Location = new Point(349, 88), Size = new Size(75, 28), DialogResult = DialogResult.Cancel };
+                d.Controls.AddRange(new Control[] { new Label { Text = "받은 코드를 붙여넣으세요. 이 PC에만 적용됩니다.", Location = new Point(16, 18), AutoSize = true }, box, ok, no });
+                d.AcceptButton = ok; d.CancelButton = no;
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                code = box.Text;
+            }
+            if (Naming.PcStyle == 0 && MessageBox.Show(this, "이 PC는 다른 사장님 자료를 쓰는 PC로 보입니다. 그래도 이 PC에 넣을까요?", "확인", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try
+            {
+                string m = await Task.Run(() => KeywordPack.Enter(code));
+                StockLog(m);
+                MessageBox.Show(this, m + "\n\n새로 만드는 초안부터 씁니다.", "넣기 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { StockLog("※ 키워드 자료를 못 넣음: " + ex.Message); MessageBox.Show(this, ex.Message, "못 넣음", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
         void StockLog(string m)
         {
             if (InvokeRequired) { BeginInvoke(new Action(() => StockLog(m))); return; }
@@ -2694,7 +2722,7 @@ namespace SalesTool
                     try { StockLog(SalesBookImport.Import(dlg.FileName) + " 다음 상품명·쿠팡 검색어부터 씁니다. (이 PC에만 저장, 다른 사장님 PC와 섞이지 않음)"); }
                     catch (Exception ex) { StockLog("※ 판매 자료를 못 넣음: " + ex.Message); }
                 }
-            })));
+            }), Btn("키워드 자료 코드 넣기", EnterPackCode)));
             top.Controls.Add(Note("학습 자료는 PC마다 따로입니다 (업데이트로 다른 PC에 안 감). [내 판매 자료 넣기] 엑셀: 첫 줄에 '상품명'·'검색어' 열 (있으면 '상품번호'·'검색량'·'주문수'도). 시트 이름에 '쿠팡'이 있으면 쿠팡 자료. 검색어는 한 칸에 쉼표로 여러 개 가능. 상품번호별 키워드 정리 엑셀(A열 상품번호·B열 상품명·C~E열 검색어/검색량/상품수)은 그대로 넣으면 됩니다."));
             stockTab.Controls.Add(stockLog); stockTab.Controls.Add(grid); stockTab.Controls.Add(top);
         }

@@ -20,10 +20,14 @@ namespace SalesTool
 
         public static string Import(string path)
         {
-            string src = Path.GetFileName(path);
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) return Import(Path.GetFileName(path), fs);
+        }
+
+        public static string Import(string src, Stream xlsx)
+        {
             var topics = new Dictionary<string, BookTopic>();
             int nameN = 0, kwN = 0, orderN = 0, codeSheets = 0;
-            foreach (var sheet in ReadSheets(path))
+            foreach (var sheet in ReadSheets(xlsx))
             {
                 if (IsCodeSheet(sheet.Item2)) { ReadCodeSheet(sheet.Item2, src, topics, ref nameN, ref kwN); codeSheets++; continue; }
                 string market = sheet.Item1.Contains("쿠팡") || sheet.Item1.ToLowerInvariant().Contains("coupang") ? "c" : "n";
@@ -166,10 +170,9 @@ namespace SalesTool
             catch { return 0; }
         }
 
-        static List<Tuple<string, List<Dictionary<int, string>>>> ReadSheets(string path)
+        static List<Tuple<string, List<Dictionary<int, string>>>> ReadSheets(Stream fs)
         {
             var res = new List<Tuple<string, List<Dictionary<int, string>>>>();
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
             {
                 XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
