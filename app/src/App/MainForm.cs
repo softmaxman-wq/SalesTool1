@@ -146,13 +146,22 @@ namespace SalesTool
                 Text = "상품번호를 넣고 Enter (여러 개는 띄어쓰기나 쉼표로). 하나씩 순서대로 초안을 만들고, 검토 대기가 되면 확인 후 [등록]을 누르세요." };
 
             // ── 왼쪽: 대기열
-            list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
-            list.Columns.Add("상품번호", 70); list.Columns.Add("상태", 140); list.Columns.Add("상품명", 260);
+            list = new CheckList { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, CheckBoxes = true };
+            list.Columns.Add("☐ 상품번호", 100); list.Columns.Add("상태", 140); list.Columns.Add("상품명", 260);
             list.SelectedIndexChanged += (s, e) => { if (refreshingList || list.SelectedItems.Count == 0) return; var sj = (Job)list.SelectedItems[0].Tag; if (sj != current || review.Controls.Count == 0) ShowJob(sj); };
+            list.ItemChecked += (s, e) =>
+            {
+                if (refreshingList || e.Item.Tag == null) return;
+                string c = ((Job)e.Item.Tag).Code;
+                if (e.Item.Checked) checkedCodes.Add(c); else checkedCodes.Remove(c);
+                UpdateRemoveButton();
+            };
+            // 맨 앞 칸 제목을 누르면 보이는 상품 모두 체크 / 모두 풀기
+            list.ColumnClick += (s, e) => { if (e.Column == 0) CheckAll(!(list.Items.Count > 0 && list.Items.Cast<ListViewItem>().All(x => x.Checked))); };
             listTabs = new TabControl { Dock = DockStyle.Top, Height = 24 };
             workListTab = new TabPage("작업 중"); doneListTab = new TabPage("등록 완료");
             listTabs.TabPages.AddRange(new[] { workListTab, doneListTab });
-            listTabs.SelectedIndexChanged += (s, e) => { RefreshList(); UpdateListButtons(); };
+            listTabs.SelectedIndexChanged += (s, e) => { checkedCodes.Clear(); RefreshList(); UpdateListButtons(); };
             var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(4) };
             registerAllReviewButton = Btn("검토 대기 전체 등록", async () => { await RegisterAllReview(true); });
             reRegisterDoneButton = Btn("등록 완료 전체 다시 등록", async () => { await ReRegisterAllDone(true); });
@@ -165,7 +174,7 @@ namespace SalesTool
                 registerAllReviewButton, reRegisterDoneButton, naverOnlyLeft, coupangOnlyLeft,
                 Btn("쿠팡 반려 고치기", async () => { await FixRejectedCoupang(true); }),
                 Btn("다시 만들기", () => { var j = Selected(); if (j != null && j.Status != "진행 중") { ResetJob(j); Pump(); } }),
-                Btn("목록에서 지우기", RemoveSelected),
+                removeButton = Btn("목록에서 지우기", RemoveSelected),
                 Btn("폴더 열기", () => { var j = Selected(); string d = j != null ? Store.JobDir(j.Code) : Store.JobsDir; Directory.CreateDirectory(d); Process.Start("explorer.exe", "\"" + d + "\""); }),
                 Btn("검토 대기 엑셀로", () =>
                 {
@@ -392,7 +401,7 @@ namespace SalesTool
         {
             var codes = Regex.Split(codesBox.Text, @"[\s,]+").Select(c => c.Trim()).Where(c => Regex.IsMatch(c, @"^\d+(-\d+)?$")).Distinct().ToList();
             if (codes.Count == 0) { codesBox.Focus(); return; }
-            string today = DateTime.Now.ToString("yyyy-MM-dd");
+            string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");   // 한 번에 넣은 상품은 같은 시각 → 목록에서 넣은 순서 그대로 맨 위에
             int added = 0, skipped = 0;
             foreach (var c in codes)
             {
@@ -400,11 +409,12 @@ namespace SalesTool
                 var old = jobs.FirstOrDefault(j => j.Code == c);
                 if (old != null && old.Status != "오류") { skipped++; continue; }
                 if (old != null) jobs.Remove(old);
-                var job = new Job { Code = c, Added = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), OrderMode = set.OrderMode };
+                var job = new Job { Code = c, Added = now, OrderMode = set.OrderMode };
                 jobs.Add(job); Store.SaveJob(job); added++;
             }
             codesBox.Clear();
             RefreshList();
+            if (added > 0 && list.Items.Count > 0) list.EnsureVisible(0);   // 새로 넣은 상품이 보이게 맨 위로
             Status(added + "개를 대기열에 넣었습니다." + (skipped > 0 ? " (" + skipped + "개는 이미 목록에 있어서 뺐습니다)" : ""));
             Pump();
         }
@@ -542,13 +552,73 @@ namespace SalesTool
 
         void RemoveSelected()
         {
-            var j = Selected();
-            if (j == null || j.Status == "진행 중") return;
-            if (MessageBox.Show(this, "[" + j.Code + "] 를 목록에서 지울까요? (만든 이미지 폴더도 지웁니다)", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            jobs.Remove(j);
-            try { Directory.Delete(Store.JobDir(j.Code), true); } catch { }
-            if (current == j) ShowJob(null);
+            // 체크한 상품이 있으면 체크한 것 모두, 없으면 고른(파란 줄) 상품 하나
+            var picked = list.Items.Cast<ListViewItem>().Where(x => x.Checked).Select(x => (Job)x.Tag).ToList();
+            if (picked.Count == 0 && Selected() != null) picked.Add(Selected());
+            if (picked.Count == 0) { Status("지울 상품을 왼쪽 네모 칸에 체크해 주세요."); return; }
+            if (registerAllBusy || reRegisterBusy) { MessageBox.Show(this, "전체 등록이 진행 중입니다. 끝난 뒤에 지워 주세요.", Text); return; }
+            int running = picked.RemoveAll(j => j.Status == "진행 중");
+            if (picked.Count == 0) { MessageBox.Show(this, "지금 초안을 만드는 중인 상품은 지울 수 없습니다.", Text); return; }
+            string NL = Environment.NewLine;
+            int live = picked.Count(j => j.Registered_Ids != null && j.Registered_Ids.Count > 0);
+            string msg = "상품 " + picked.Count + "개를 목록에서 지울까요?" + NL + NL +
+                string.Join(NL, picked.Take(15).Select(j => "[" + j.Code + "] " + StatusText(j) + "  " + j.Title)) + (picked.Count > 15 ? NL + "… 외 " + (picked.Count - 15) + "개" : "") + NL + NL +
+                "만든 초안과 이미지도 지워지고, 되돌릴 수 없습니다." +
+                (live > 0 ? NL + "이 중 " + live + "개는 이미 마켓에 올린 상품입니다. 스토어·쿠팡에 올라간 상품은 지워지지 않고, 이 프로그램의 등록 기록만 없어집니다." : "") +
+                (running > 0 ? NL + "만드는 중인 상품 " + running + "개는 빼고 지웁니다." : "");
+            if (MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            RemoveJobs(picked);
+        }
+
+        // 확인 창이 떠 있는 동안 만들기 시작한 상품은 지우지 않음
+        void RemoveJobs(List<Job> picked)
+        {
+            int n = 0; var failed = new List<string>();
+            if (current != null && picked.Contains(current) && current.Status != "진행 중") ShowJob(null);   // 미리보기가 잡고 있는 이미지부터 놓음
+            foreach (var j in picked)
+            {
+                if (j.Status == "진행 중" || !jobs.Contains(j)) continue;
+                try { string d = Store.JobDir(j.Code); if (Directory.Exists(d)) Directory.Delete(d, true); }
+                catch { try { File.Delete(Path.Combine(Store.JobDir(j.Code), "job.json")); } catch { } failed.Add(j.Code); }   // 사진이 열려 있어도 다시 켰을 때 목록에 되살아나지 않게
+                jobs.Remove(j); checkedCodes.Remove(j.Code); n++;
+            }
             RefreshList();
+            Status("상품 " + n + "개를 목록에서 지웠습니다." + (failed.Count > 0 ? " (사진 폴더가 열려 있어 폴더가 남은 상품: " + string.Join(", ", failed) + ")" : ""));
+        }
+
+        // 체크한 상품번호 (목록을 새로 그려도 체크가 남게 따로 기억)
+        readonly HashSet<string> checkedCodes = new HashSet<string>();
+        Button removeButton;
+        void UpdateRemoveButton()
+        {
+            int n = list.Items.Cast<ListViewItem>().Count(x => x.Checked);
+            if (removeButton != null) { removeButton.Text = n > 0 ? "체크한 " + n + "개 지우기" : "목록에서 지우기"; removeButton.ForeColor = n > 0 ? Color.Firebrick : SystemColors.ControlText; }
+            string head = (n > 0 && n == list.Items.Count ? "☑" : "☐") + " 상품번호";
+            if (list.Columns[0].Text != head) list.Columns[0].Text = head;
+        }
+        void CheckAll(bool on)
+        {
+            refreshingList = true;
+            try
+            {
+                foreach (ListViewItem it in list.Items) { it.Checked = on; string c = ((Job)it.Tag).Code; if (on) checkedCodes.Add(c); else checkedCodes.Remove(c); }
+            }
+            finally { refreshingList = false; }
+            UpdateRemoveButton();
+        }
+
+        // 체크 칸이 있는 목록은 줄을 두 번 누르면 체크가 바뀜 → 네모 칸을 눌렀을 때만 바뀌게
+        class CheckList : ListView
+        {
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x0203)
+                {
+                    int l = unchecked((int)(long)m.LParam);
+                    if (HitTest((short)(l & 0xFFFF), (short)((l >> 16) & 0xFFFF)).Location != ListViewHitTestLocations.StateImage) return;
+                }
+                base.WndProc(ref m);
+            }
         }
 
         Job Selected() { return list.SelectedItems.Count > 0 ? (Job)list.SelectedItems[0].Tag : null; }
@@ -571,20 +641,27 @@ namespace SalesTool
         }
         void RefreshListCore(Job sel)
         {
+            string top = null; try { if (list.IsHandleCreated && list.TopItem != null) top = ((Job)list.TopItem.Tag).Code; } catch { }   // 보던 자리
+            bool atTop = top == null || list.TopItem.Index == 0;
             list.BeginUpdate();
             list.Items.Clear();
             int doneN = jobs.Count(x => x.Status == "등록 완료");
             if (listTabs != null) { workListTab.Text = "작업 중 (" + (jobs.Count - doneN) + ")"; doneListTab.Text = "등록 완료 (" + doneN + ")"; }
             bool showDone = ShowingDone;
-            foreach (var j in jobs)
+            // 작업 중 탭은 새로 넣은 상품이 맨 위 (만드는 순서는 jobs 순서대로: 먼저 넣은 것부터)
+            foreach (var j in showDone ? jobs : jobs.OrderByDescending(x => x.Added ?? "", StringComparer.Ordinal).ToList())
             {
                 if ((j.Status == "등록 완료") != showDone) continue;
                 var it = new ListViewItem(new[] { j.Code, StatusText(j), j.Title }) { Tag = j };
                 it.ForeColor = j.Status == "오류" ? Color.Firebrick : j.Status == "등록 완료" ? Color.SeaGreen : j.Status == "검토 대기" ? Color.RoyalBlue : (j.Status == "네이버만 등록" || j.Status == "쿠팡만 등록") ? Color.DarkOrange : Color.Black;
+                it.Checked = checkedCodes.Contains(j.Code);
                 list.Items.Add(it);
                 if (j == sel) it.Selected = true;
             }
             list.EndUpdate();
+            checkedCodes.RemoveWhere(c => !list.Items.Cast<ListViewItem>().Any(x => ((Job)x.Tag).Code == c));   // 다른 탭으로 넘어간 상품은 체크 풀기 (안 보이는 채로 지워지지 않게)
+            if (!atTop) { var ti = list.Items.Cast<ListViewItem>().FirstOrDefault(x => ((Job)x.Tag).Code == top); if (ti != null) try { list.TopItem = ti; } catch { } }
+            UpdateRemoveButton();
         }
 
         Button naverOnlyLeft, coupangOnlyLeft;
