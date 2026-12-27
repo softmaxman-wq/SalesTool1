@@ -109,6 +109,31 @@ namespace SalesTool
             return null;
         }
 
+        // EPA 와 DHA 의 합(mg). "합 1,200mg"·"EPA+DHA 1,200mg" 처럼 합으로 적힌 수와 "EPA 860mg · DHA 340mg" 을 더한 수 중 가장 많이 나온 것.
+        //  하나의 양만 보이면 0 (띠에 숫자를 안 씀)
+        internal static int OmegaSum(string text)
+        {
+            string t = Regex.Replace(text ?? "", @"(?<![\d.,;])(\d)\s?[,.]\s?(\d{3})(?![\d.])", "$1$2");   // 1 ,200 · 1.200 → 1200
+            const string mg = @"(?<![\d,.;~∼])(\d{3,4})\s*(?:mg|㎎)";
+            var strong = new List<int>(); var weak = new List<int>();
+            foreach (Match m in Regex.Matches(t, @"(?:EPA|DHA)[^\d]{0,8}?(?:DHA|EPA)(?:21)?([^\d]{0,25})" + mg, RegexOptions.IgnoreCase))
+            {
+                string mid = Regex.Replace(m.Groups[1].Value, @"\s+", "");
+                if (Regex.IsMatch(mid, "EPA|DHA|비타민|캡슐|VITAMIN", RegexOptions.IgnoreCase)) continue;
+                if (mid.Contains("합") || Regex.IsMatch(mid, @"^[^\p{L}]*$")) strong.Add(int.Parse(m.Groups[2].Value));
+                else if (Regex.IsMatch(mid, @"^[^\p{L}]*함유유지[^\p{L}]*$")) weak.Add(int.Parse(m.Groups[2].Value));
+            }
+            foreach (var p in new[] { new[] { "EPA", "DHA" }, new[] { "DHA", "EPA" } })
+                foreach (Match m in Regex.Matches(t, p[0] + @"[^\d\p{L}]{0,6}(\d{2,4})\s*(?:mg|㎎)(?:[^\d\p{L}]|VITAMIN){0,8}" + p[1] + @"[^\d\p{L}]{0,6}(\d{2,4})\s*(?:mg|㎎)", RegexOptions.IgnoreCase))
+                    strong.Add(int.Parse(m.Groups[1].Value) + int.Parse(m.Groups[2].Value));
+            foreach (var l in new[] { strong, weak })
+            {
+                var ok = l.Where(v => v >= 200 && v <= 3000).GroupBy(v => v).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).FirstOrDefault();
+                if (ok != null) return ok.Key;
+            }
+            return 0;
+        }
+
         // 시작 단어가 상품명 맨 앞 낱말(브랜드 자리, 예: "네츄럴메이드 플랙씨드앤햄프씨드")과 같으면 띠에 브랜드가 들어가므로
         //  상품 종류 말(TypeWord)로 바꿈. 종류 말이 없으면 상품명 두 번째 낱말에서 숫자·단위를 뗀 것 (5181)
         public static string NotBrand(string name, string seed, string typeWord)
@@ -156,6 +181,12 @@ namespace SalesTool
                 if (kind.Num != "") tries.Add(new[] { kind.Num, kind.Head, kind.Sub });
                 foreach (var tr in tries)
                 {
+                    if (tr[0].Contains("EPA"))   // 오메가3: EPA 하나나 DHA 하나의 양이 아니라 반드시 둘의 합 (4109 는 860mg 이 아니라 1,200mg)
+                    {
+                        int sum = OmegaSum(all);
+                        if (sum > 0) numSub = tr[2].Replace("{n}", sum.ToString("#,0"));
+                        if (numSub != null) break; else continue;
+                    }
                     foreach (var t in new[] { name, rep, ocr })
                     {
                         Match k = null; try { k = Regex.Match(t, tr[0], RegexOptions.IgnoreCase); } catch { }
