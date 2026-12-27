@@ -1813,14 +1813,15 @@ namespace SalesTool
                             await ShopPause();
                         }
                     }
-                    Func<string, bool> quality = t => { if (hasCore(t) || ownKeys.Contains(TagClean.Key(t))) return true;   // 이 PC 키워드 세팅에 직접 적은 말은 그대로
+                    string tagText = (job.Name ?? "") + " " + (job.OcrText ?? "");
+                    Func<string, bool> quality = t => { if ((hasCore(t) && !TagClean.OffTopic(t, coreTerms, tagText, false)) || ownKeys.Contains(TagClean.Key(t))) return true;   // 이 PC 키워드 세팅에 직접 적은 말은 그대로
                                                         bool ok; return catOk.TryGetValue(Key(t), out ok) && ok; };
                     var droppedLow = tags1.Concat(tags2.Where(t => !personSet.Contains(TagClean.Key(t)))).Concat(tags3).Where(t => !quality(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (droppedLow.Count > 0) job.Results.Add("쿠팡 검색어: 이 상품을 찾는 말이 아니라서 뺌 — " + string.Join(", ", droppedLow.Take(15)));
                     refill = refill.Where(quality).ToList();
                     var typoToks = TagClean.TypoTokens(tags1.Concat(tags2).Concat(tags3).Concat(refill), (job.Name ?? "") + " " + (job.OcrText ?? ""));
                     Func<string, bool> keepSafe = t => hasVol(t) && quality(t) && !TagClean.Disease(t) && !Naming.IsDisease(t) && !TagClean.Person(t) && !TagClean.HasToken(t, typoToks);
-                    Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks) && (personSet.Contains(TagClean.Key(t)) || quality(t));
+                    Func<string, bool> keep2 = t => !TagClean.HasToken(t, typoToks) && ((personSet.Contains(TagClean.Key(t)) && !TagClean.OffTopic(t, coreTerms, tagText, true)) || quality(t));
                     tags2 = TagClean.Build(tags2, keep2, refill, new HashSet<string>());
                     tags1 = TagClean.Build(tags1, keepSafe, refill, new HashSet<string>(tags2.Select(TagClean.Key)));
                     tags3 = TagClean.Build(tags3, keepSafe, refill, new HashSet<string>(tags1.Concat(tags2).Select(TagClean.Key)));

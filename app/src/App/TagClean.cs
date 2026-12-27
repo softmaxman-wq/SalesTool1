@@ -17,12 +17,28 @@ namespace SalesTool
         // 질병·약 말 (#1·#3 샵 검색어에서 뺌)
         static readonly Regex DiseaseRe = new Regex("변비|설사|장염|아토피|과민성|증후군|치료|처방|약국|알약|질염|비염|염증|당뇨|혈당|혈압|탈모|다이어트|통증|증상|위염|역류|궤양|헬리코박터|콜레스테롤");
 
+        // 이름만 같은 딴 물건 (v2.6.7): 오메가 시계, 노르딕 이불·신발, '캐나다'에서 잘린 '나다'가 든 책
+        static readonly Regex OtherGoods = new Regex("시계|워치|스와치|드빌|스피드마스터|씨마스터|컨스텔레이션|성교육|나다움|나다운|동화책|수면양말|퍼부츠|노르딕슬립|크리스마스리본");
+        static readonly Regex Supplement = new Regex("오메가(3|쓰리)|영양제|보충제|건강식품|캡슐|유산균|비타민|미네랄|알티지|초임계|[쏘소]팔|옥타코|로르산|루테인|지아잔틴|마그네슘|칼슘|아연|셀레늄|엽산|프로폴리스|밀크씨슬|코큐텐|코엔자임|비오틴|홍삼|콜라겐|글루코사민|콘드로이친|가르시니아");
+
+        // 짧은 핵심어(오메가·나다·노르딕: 3글자 이하)는 딴 물건 이름에도 들어감 → 핵심어를 뺀 나머지가 이 상품에 적힌 말이거나 영양제 말일 때만 인정
+        //  brand: #2 샵 브랜드·유명인 검색어는 핵심어로 끝나면(여에스더 오메가) 원래 규칙대로 둠
+        public static bool OffTopic(string t, IEnumerable<string> cores, string productText, bool brand)
+        {
+            string k = Key(t), text = Key(productText);
+            var hit = (cores ?? Enumerable.Empty<string>()).Select(Key).Where(c => c.Length >= 2 && k.Contains(c)).Distinct().OrderByDescending(c => c.Length).ToList();
+            if (hit.Count == 0 || hit[0].Length > 3 || Supplement.IsMatch(k)) return false;
+            if (brand) return !hit.Any(c => k.EndsWith(c));
+            string rest = k; foreach (var c in hit) rest = rest.Replace(c, "");
+            return rest != "" && !(rest.Length >= 2 && text.Contains(rest)) && !text.Contains(k);
+        }
+
         public static string Key(string t) { return Regex.Replace(t ?? "", @"\s+", "").ToLowerInvariant(); }
         public static bool Ok(string t)
         {
             if (string.IsNullOrWhiteSpace(t)) return false;
             string k = Key(t);
-            if (Drop.IsMatch(k) || Junk.IsMatch(k)) return false;
+            if (Drop.IsMatch(k) || Junk.IsMatch(k) || OtherGoods.IsMatch(k)) return false;
             if (Regex.IsMatch(k, "^[a-z]{1,3}$")) return false;   // PRO 같은 짧은 영어 조각
             return true;
         }
