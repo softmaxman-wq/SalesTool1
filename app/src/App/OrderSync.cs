@@ -21,6 +21,8 @@ namespace SalesTool
         public string Code;                       // msgood 상품번호
         public int Qty;                           // msgood 발주 수량 (묶음 수를 곱한 것)
         public string Orderer, Receiver, Zip, Addr, Tel1, Tel2, Memo, ProductName;
+        public DateTime? PaidAt;                  // 결제한 시각
+        public string Hold;                       // 자동 발주에서 뺀 이유 (스토어에서 이미 발주확인함 등): 사람이 확인하고 [다시 넣기] 하면 발주
         public string Problem;                    // 발주하지 못하는 이유 (상품번호를 모름 등)
         public override string ToString() { return Market + " #" + Account + " " + OrderId + " [" + (Code ?? "?") + " x" + Qty + "] " + Receiver + (Problem != null ? " (" + Problem + ")" : ""); }
     }
@@ -36,6 +38,10 @@ namespace SalesTool
         public Dictionary<string, OrderDone> Done = new Dictionary<string, OrderDone>();   // 발주한 주문 (Key → 기록)
         public Dictionary<string, string> Pending = new Dictionary<string, string>();      // 발주를 보냈지만 결과를 확인 못 한 주문 → 자동으로 다시 보내지 않음
         public string LastShortage;                                                       // 마지막 적립금 부족 안내
+        public List<string> Force = new List<string>();                                    // 사람이 확인하고 다시 발주하라고 한 주문
+        public Dictionary<string, string> Alerted = new Dictionary<string, string>();      // 알린 것 → 날짜 (같은 알림은 하루 한 번)
+        public List<string> Slots = new List<string>();                                    // 끝낸 발주 차수 "날짜 시각" (껐다 켜도 기억)
+        public string HoldBefore;                                                          // 이 시각 전에 결제됐는데 발주 안 된 주문은 손으로 이미 발주했을 수 있어 자동으로 보내지 않음
         public string LastCheck;                                                          // 마지막 스토어 주문 확인 (자동 발주) 시각·결과
     }
 
@@ -78,61 +84,106 @@ namespace SalesTool
             return d;
         }
 
-        // 스토어의 새 결제완료 주문 (아직 발주 안 한 것)
-        public static List<StoreOrder> FetchNew(AppSettings set, Action<string> log, List<string> problems)
+        // 스토어 조회 오류를 알아듣게: 네이버·쿠팡은 허용한 인터넷 주소(IP)에서만 주문을 읽게 해 줌
+        public static string Explain(string market, Exception ex)
+        {
+            var api = ex as ApiException; string t = (api != null ? api.Body : null) + " " + ex.Message;
+            if (Regex.IsMatch(t, @"IP_NOT_ALLOWED|not allowed.{0,20}\bip\b|\bip\b.{0,40}not allowed|허용.{0,10}IP|IP.{0,20}허용", RegexOptions.IgnoreCase))
+                return market + "이(가) 이 PC의 인터넷 주소(IP)를 막고 있어 주문을 못 읽습니다. " + (market == "네이버" ? "네이버 커머스API센터의 애플리케이션 → API 호출 IP" : "쿠팡 윙의 OPEN API 키 → IP 주소") + "에 지금 인터넷 주소를 추가해 주세요.";
+            if (api != null && (api.Status == 401 || api.Status == 403)) return market + " API 키가 막혔거나 맞지 않아 주문을 못 읽습니다 (오류 " + api.Status + "). 키와 허용 IP를 확인해 주세요. " + Short(api.Body);
+            if (api != null && api.Status == 0) return market + " 주문을 못 읽었습니다: 인터넷 연결 문제";
+            return market + " 주문을 못 읽었습니다: " + Short(ex.Message);
+        }
+        static string Short(string s) { s = Regex.Replace(s ?? "", @"\s+", " ").Trim(); return s.Length > 160 ? s.Substring(0, 160) + "…" : s; }
+
+        // 잠깐 끊긴 것(인터넷·서버 오류)은 3번까지 다시
+        static T Retry<T>(Func<T> f)
+        {
+            for (int i = 1; ; i++)
+            {
+                try { return f(); }
+                catch (ApiException ex) { if (i >= 3 || (ex.Status != 0 && ex.Status < 500)) throw; System.Threading.Thread.Sleep(2000 * i); }
+            }
+        }
+
+        // 네이버 상품주문 하나 → 발주할 주문. 결제완료가 아니면 null
+        public static StoreOrder FromNaver(Dictionary<string, object> o, string account, OrderRecord rec)
+        {
+            var po = Obj(o.ContainsKey("productOrder") ? o["productOrder"] : null);
+            var od = Obj(o.ContainsKey("order") ? o["order"] : null);
+            if (po == null) return null;
+            if (S(po, "productOrderStatus") != "PAYED") return null;                 // 결제완료만
+            var addr = Obj(po.ContainsKey("shippingAddress") ? po["shippingAddress"] : null);
+            string code; int mult; CodeAndMult(S(po, "sellerProductCode"), out code, out mult);
+            int qty; int.TryParse(S(po, "quantity"), out qty);
+            var so = new StoreOrder
+            {
+                Market = "네이버", Account = account, ProductOrderId = S(po, "productOrderId"), Key = "N:" + S(po, "productOrderId"),
+                OrderId = S(od, "orderId") ?? S(po, "productOrderId"), Code = code, Qty = Math.Max(1, qty) * mult,
+                Orderer = S(od, "ordererName"), Receiver = S(addr, "name"), Zip = S(addr, "zipCode"),
+                Addr = ((S(addr, "baseAddress") ?? "") + " " + (S(addr, "detailedAddress") ?? "")).Trim(),
+                Tel1 = Tel(S(addr, "tel1")), Tel2 = Tel(S(addr, "tel2")), Memo = S(po, "shippingMemo"), ProductName = S(po, "productName")
+            };
+            if (code == null) so.Problem = "판매자관리코드에 msgood 상품번호가 없음";
+            else if (string.IsNullOrEmpty(so.Addr) || string.IsNullOrEmpty(so.Receiver)) so.Problem = "받는 사람·주소 없음";
+            so.PaidAt = Time(S(od, "paymentDate"));
+            if (S(po, "placeOrderStatus") == "OK") so.Hold = "스토어에서 이미 [발주확인]을 누른 주문";
+            CheckHold(so, rec);
+            return so;
+        }
+
+        static DateTime? Time(string s)
+        {
+            DateTimeOffset t; return DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out t) ? t.LocalDateTime : (DateTime?)null;
+        }
+        // 두 번 발주되지 않게: 전에 발주됐어야 하는데 안 된 주문은 손으로 이미 발주했을 수 있으므로 물어보고 보냄
+        static void CheckHold(StoreOrder so, OrderRecord rec)
+        {
+            DateTime hb;
+            if (so.Hold == null && so.PaidAt != null && DateTime.TryParse(rec.HoldBefore, out hb) && so.PaidAt.Value < hb) so.Hold = "전에 자동 발주가 안 된 주문 (손으로 이미 발주했을 수 있음)";
+            if (rec.Force.Contains(so.Key)) so.Hold = null;
+        }
+
+        // 스토어의 새 결제완료 주문 (아직 발주 안 한 것). held: 사람이 확인해야 해서 자동 발주에서 뺀 주문
+        public static List<StoreOrder> FetchNew(AppSettings set, Action<string> log, List<string> problems, List<StoreOrder> held = null, int days = 4)
         {
             var rec = LoadRecord();
             var list = new List<StoreOrder>();
             foreach (var a in set.Accounts)
             {
                 MarketConfig c;
-                try { c = Accounts.Config(a.Id); } catch { continue; }
-                if (c == null) continue;
+                try { c = Accounts.Config(a.Id); } catch (Exception ex) { if (a.Use) problems.Add("#" + a.Id + " API 키 파일을 읽지 못했습니다: " + Short(ex.Message)); continue; }
+                if (c == null) { if (a.Use) problems.Add("#" + a.Id + " API 키 파일이 없습니다"); continue; }
                 if (c.HasNaver)
                 {
                     try
                     {
                         var n = new NaverClient(c);
                         var ids = new List<string>();
-                        for (int d = 3; d >= 0; d--)
+                        for (int d = days - 1; d >= 0; d--)
                         {
                             var from = DateTime.Now.AddDays(-d - 1);
                             var to = d == 0 ? DateTime.Now.AddMinutes(-1) : from.AddDays(1).AddSeconds(-1);
                             string q = "/v1/pay-order/seller/product-orders/last-changed-statuses?lastChangedFrom=" + Uri.EscapeDataString(from.ToString("yyyy-MM-dd'T'HH:mm:ss.fff+09:00"))
                                      + "&lastChangedTo=" + Uri.EscapeDataString(to.ToString("yyyy-MM-dd'T'HH:mm:ss.fff+09:00"));
-                            foreach (Match m in Regex.Matches(n.Get(q), "\"productOrderId\"\\s*:\\s*\"([0-9]+)\"")) ids.Add(m.Groups[1].Value);
+                            foreach (Match m in Regex.Matches(Retry(() => n.Get(q)), "\"productOrderId\"\\s*:\\s*\"([0-9]+)\"")) ids.Add(m.Groups[1].Value);
                             System.Threading.Thread.Sleep(250);
                         }
+                        ids.AddRange(rec.Force.Where(k => k.StartsWith("N:" )).Select(k => k.Substring(2)));   // 다시 넣은 주문은 며칠 지났어도
                         ids = ids.Distinct().Where(id => !rec.Done.ContainsKey("N:" + id) && !rec.Pending.ContainsKey("N:" + id)).ToList();
                         for (int i = 0; i < ids.Count; i += 300)
                         {
                             string body = "{\"productOrderIds\":[" + string.Join(",", ids.Skip(i).Take(300).Select(x => "\"" + x + "\"")) + "]}";
-                            var res = Obj(json.DeserializeObject(n.Post("/v1/pay-order/seller/product-orders/query", body)));
+                            var res = Obj(json.DeserializeObject(Retry(() => n.Post("/v1/pay-order/seller/product-orders/query", body))));
                             foreach (var o in Arr(res["data"]))
                             {
-                                var po = Obj(o.ContainsKey("productOrder") ? o["productOrder"] : null);
-                                var od = Obj(o.ContainsKey("order") ? o["order"] : null);
-                                if (po == null) continue;
-                                if (S(po, "productOrderStatus") != "PAYED") continue;                 // 결제완료만
-                                if (S(po, "placeOrderStatus") == "OK") continue;                      // 이미 발주확인한 것
-                                var addr = Obj(po.ContainsKey("shippingAddress") ? po["shippingAddress"] : null);
-                                string code; int mult; CodeAndMult(S(po, "sellerProductCode"), out code, out mult);
-                                int qty; int.TryParse(S(po, "quantity"), out qty);
-                                var so = new StoreOrder
-                                {
-                                    Market = "네이버", Account = a.Id, ProductOrderId = S(po, "productOrderId"), Key = "N:" + S(po, "productOrderId"),
-                                    OrderId = S(od, "orderId") ?? S(po, "productOrderId"), Code = code, Qty = Math.Max(1, qty) * mult,
-                                    Orderer = S(od, "ordererName"), Receiver = S(addr, "name"), Zip = S(addr, "zipCode"),
-                                    Addr = ((S(addr, "baseAddress") ?? "") + " " + (S(addr, "detailedAddress") ?? "")).Trim(),
-                                    Tel1 = Tel(S(addr, "tel1")), Tel2 = Tel(S(addr, "tel2")), Memo = S(po, "shippingMemo"), ProductName = S(po, "productName")
-                                };
-                                if (code == null) so.Problem = "판매자관리코드에 msgood 상품번호가 없음";
-                                else if (string.IsNullOrEmpty(so.Addr) || string.IsNullOrEmpty(so.Receiver)) so.Problem = "받는 사람·주소 없음";
-                                list.Add(so);
+                                var so = FromNaver(o, a.Id, rec);
+                                if (so == null) continue;
+                                if (so.Hold != null) { if (held != null) held.Add(so); } else list.Add(so);
                             }
                         }
                     }
-                    catch (Exception ex) { problems.Add("#" + a.Id + " 네이버 주문: " + ex.Message); }
+                    catch (Exception ex) { problems.Add("#" + a.Id + " " + Explain("네이버", ex)); }
                 }
                 if (c.HasCoupang)
                 {
@@ -144,7 +195,7 @@ namespace SalesTool
                         {
                             string q = "/v2/providers/openapi/apis/api/v4/vendors/" + cp.Vendor + "/ordersheets?createdAtFrom=" + DateTime.Now.AddDays(-7).ToString("yyyy-MM-dd")
                                      + "&createdAtTo=" + DateTime.Now.ToString("yyyy-MM-dd") + "&status=ACCEPT&maxPerPage=50" + (token != "" ? "&nextToken=" + token : "");
-                            var res = Obj(json.DeserializeObject(cp.Send("GET", q, null)));
+                            var res = Obj(json.DeserializeObject(Retry(() => cp.Send("GET", q, null))));
                             foreach (var o in Arr(res["data"]))
                             {
                                 var rcv = Obj(o.ContainsKey("receiver") ? o["receiver"] : null);
@@ -167,7 +218,9 @@ namespace SalesTool
                                     if (so.Tel2 == so.Tel1) so.Tel2 = "";
                                     if (code == null) so.Problem = "쿠팡 등록상품명에 msgood 상품번호가 없음";
                                     else if (string.IsNullOrEmpty(so.Addr) || string.IsNullOrEmpty(so.Receiver)) so.Problem = "받는 사람·주소 없음";
-                                    list.Add(so);
+                                    so.PaidAt = Time(S(o, "paidAt"));
+                                    CheckHold(so, rec);
+                                    if (so.Hold != null) { if (held != null) held.Add(so); } else list.Add(so);
                                 }
                             }
                             token = S(res, "nextToken") ?? "";
@@ -175,7 +228,7 @@ namespace SalesTool
                             System.Threading.Thread.Sleep(250);
                         }
                     }
-                    catch (Exception ex) { problems.Add("#" + a.Id + " 쿠팡 주문: " + ex.Message); }
+                    catch (Exception ex) { problems.Add("#" + a.Id + " " + Explain("쿠팡", ex)); }
                 }
             }
             return list;
@@ -200,6 +253,19 @@ namespace SalesTool
             }
             sb.Append("</table></body></html>");
             return sb.ToString();
+        }
+
+        // 여러 건을 올렸을 때 발주할 수 없는 줄(품절·없는 상품번호)이 하나라도 있으면 msgood 이 전부 막음
+        //  → 한 건씩 미리보기로 막힌 주문을 찾아 빼고 나머지만 돌려줌
+        public static async System.Threading.Tasks.Task<List<StoreOrder>> WithoutBad(List<StoreOrder> orders, Func<List<StoreOrder>, System.Threading.Tasks.Task<MsgoodWeb.BulkResult>> preview, List<StoreOrder> bad)
+        {
+            var ok = new List<StoreOrder>();
+            foreach (var o in orders)
+            {
+                var r = await preview(new List<StoreOrder> { o });
+                if (r.BadLine) { o.Problem = "msgood 에서 발주할 수 없음 (품절·상품번호 확인): " + r.Message; bad.Add(o); } else ok.Add(o);
+            }
+            return ok;
         }
 
         // 발주 뒤 스토어에 알림: 네이버 발주확인, 쿠팡 상품준비중

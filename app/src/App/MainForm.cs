@@ -65,6 +65,42 @@ namespace SalesTool
             return CreditSlots.Any(c => t >= c.At - TimeSpan.FromMinutes(20) && t < c.At + TimeSpan.FromMinutes(5));
         }
 
+        DateTime orderRetryAt = DateTime.MinValue;
+        // 끝낸 차수는 파일에도 적음: 껐다 켜도 같은 차수를 다시 하지 않고, 놓친 차수를 알 수 있게
+        void SlotDone(string key) { slotsDone.Add(key); SlotStarted(key); }
+        static void SlotStarted(string key)
+        {
+            var r = OrderSync.LoadRecord(); if (r.Slots.Contains(key)) return;
+            r.Slots.Add(key); while (r.Slots.Count > 20) r.Slots.RemoveAt(0); OrderSync.SaveRecord(r);
+        }
+        static DateTime LastOrderSlot(DateTime now)
+        {
+            for (var d = now.Date; ; d = d.AddDays(-1))
+                if (!Weekend(d)) foreach (var s in OrderSlots.Where(x => !x.Track).Reverse()) if (d.Add(s.At) <= now) return d.Add(s.At);
+        }
+        // 발주 시각에 프로그램이 꺼져 있었거나 PC가 절전이면 그 차수를 통째로 놓침 → 대기 주문이 있으면 알림
+        async Task MissedSlots(DateTime now)
+        {
+            if (orderBusy) return;
+            var rec = OrderSync.LoadRecord();
+            var missed = OrderSlots.Where(s => !s.Track && now.TimeOfDay >= s.At + TimeSpan.FromMinutes(20) && !rec.Slots.Contains(now.ToString("yyyy-MM-dd") + " " + s.At)).ToList();
+            if (missed.Count == 0) return;
+            foreach (var s in missed) SlotDone(now.ToString("yyyy-MM-dd") + " " + s.At);
+            string names = string.Join(", ", missed.Select(s => s.Name + " " + now.Date.Add(s.At).ToString("HH:mm")));
+            StockLog("※ 놓친 차수: " + names + " (그 시각에 판매도구가 꺼져 있었거나 PC가 절전이었음)");
+            orderBusy = true;
+            try
+            {
+                var problems = new List<string>(); var held = new List<StoreOrder>();
+                var orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems, held));
+                ReportMissing(orders, held, problems);
+                int n = orders.Count(o => o.Problem == null);
+                if (n > 0) OrderAlert("missed" + names, "발주 시각을 놓쳤습니다", names + "에 판매도구가 꺼져 있었거나 PC가 절전 상태였습니다.\n대기 주문 " + n + "건은 " + NextOrderSlot() + "에 발주합니다.");
+            }
+            catch (Exception ex) { StockLog("주문 확인 오류: " + ex.Message); }
+            finally { orderBusy = false; }
+        }
+
         static string NextOrderSlot()
         {
             var now = DateTime.Now;
@@ -258,19 +294,32 @@ namespace SalesTool
                 {
                     string key = now.ToString("yyyy-MM-dd") + " " + slot.At;
                     if (slotsDone.Contains(key) || now.TimeOfDay < slot.At || now.TimeOfDay >= slot.At + TimeSpan.FromMinutes(20)) continue;
-                    slotsDone.Add(key);
+                    if (orderBusy || now < orderRetryAt) continue;   // 다른 확인이 끝나면 바로 이어서 (그냥 건너뛰지 않음)
                     StockLog("── " + slot.Name + " (" + now.Date.Add(slot.At).ToString("HH:mm") + ") ──");
-                    if (slot.Track) await TrackRun(); else await OrderRun(true);
+                    if (slot.Track) { SlotDone(key); await TrackRun(); }
+                    else
+                    {
+                        orderRetryAt = now.AddMinutes(4);   // 못 읽었으면 마감 시간 안에서 4분 뒤 다시
+                        bool ok = await OrderRun(true);
+                        SlotStarted(key); if (ok) { SlotDone(key); orderRetryAt = DateTime.MinValue; }
+                    }
                 }
+                await MissedSlots(now);
                 foreach (var cs in CreditSlots)
                 {
                     var at = cs.At - TimeSpan.FromMinutes(10);
                     string key = now.ToString("yyyy-MM-dd") + " credit " + cs.At;
-                    if (slotsDone.Contains(key) || now.TimeOfDay < at || now.TimeOfDay >= cs.At) continue;
+                    if (slotsDone.Contains(key) || now.TimeOfDay < at || now.TimeOfDay >= cs.At || orderBusy) continue;
                     slotsDone.Add(key);
                     await CreditCheck(cs.Name + " " + now.Date.Add(cs.At).ToString("HH:mm"));
                 }
             };
+            {
+                var r0 = OrderSync.LoadRecord();
+                foreach (var k in r0.Slots) slotsDone.Add(k);
+                // 이 버전을 처음 켠 때: 이미 지나간 발주 차수 전에 결제된 주문은 물어보고 발주 (손으로 발주한 주문이 두 번 나가지 않게)
+                if (r0.HoldBefore == null) { r0.HoldBefore = LastOrderSlot(DateTime.Now).ToString("yyyy-MM-dd HH:mm"); OrderSync.SaveRecord(r0); }
+            }
             orderTimer.Start();
             if (string.IsNullOrEmpty(set.MobileKey)) { set.MobileKey = NewKey(); Store.Save(Store.SettingsPath, set); }
             if (set.DailyLimit == 20) { set.DailyLimit = 9999; Store.Save(Store.SettingsPath, set); }   // 예전 기본값 20 → 제한 없음
@@ -1531,6 +1580,14 @@ namespace SalesTool
             if (InvokeRequired) { BeginInvoke(new Action(() => StockLog(m))); return; }
             lock (recentLog) { recentLog.Add(DateTime.Now.ToString("MM-dd HH:mm") + "  " + m); if (recentLog.Count > 80) recentLog.RemoveAt(0); }
             if (stockLog != null) stockLog.AppendText(DateTime.Now.ToString("MM-dd HH:mm") + "  " + m + "\r\n");
+            // 껐다 켜도 왜 발주가 안 됐는지 볼 수 있게 파일에도 남김 (받는 사람 이름은 빼고)
+            try
+            {
+                string lf = Path.Combine(Store.Dir, "order_log.txt");
+                if (File.Exists(lf) && new FileInfo(lf).Length > 500000) File.WriteAllLines(lf, File.ReadAllLines(lf, System.Text.Encoding.UTF8).Reverse().Take(1500).Reverse(), System.Text.Encoding.UTF8);
+                File.AppendAllText(lf, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + Regex.Replace(m ?? "", @"(\[[0-9?-]+ x\d+\]) [^(]*", "$1 ").Trim() + "\r\n", System.Text.Encoding.UTF8);
+            }
+            catch { }
             Status(m);
         }
 
@@ -2181,25 +2238,26 @@ namespace SalesTool
         }
 
         // ── 자동 발주
-        async Task OrderRun(bool auto)
+        // 돌려주는 값: false = 스토어를 못 읽었거나 msgood 문제라 잠시 뒤 다시 해 볼 것
+        async Task<bool> OrderRun(bool auto)
         {
-            if (orderBusy) return;
+            if (orderBusy) return false;
             orderBusy = true;
+            bool retry = false;
             try
             {
-                var problems = new List<string>();
+                var problems = new List<string>(); var held = new List<StoreOrder>();
                 StockLog("스토어 결제완료 주문 확인 중...");
-                var orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems));
-                foreach (var p in problems) StockLog("※ " + p);
-                foreach (var o in orders.Where(o => o.Problem != null)) StockLog("※ 발주 못 함: " + o);
+                var orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems, held));
+                if (problems.Count > 0) retry = true;
                 var good = orders.Where(o => o.Problem == null).Take(100).ToList();
-                { var rc = OrderSync.LoadRecord(); rc.LastCheck = DateTime.Now.ToString("MM-dd HH:mm") + (auto ? " 자동" : " 수동") + " · 새 주문 " + good.Count + "건" + (problems.Count > 0 ? " · 문제 " + problems.Count + "건" : ""); OrderSync.SaveRecord(rc); }
-                if (good.Count == 0) { StockLog("새로 발주할 주문이 없습니다."); return; }
+                { var rc = OrderSync.LoadRecord(); rc.LastCheck = DateTime.Now.ToString("MM-dd HH:mm") + (auto ? " 자동" : " 수동") + " · 새 주문 " + good.Count + "건" + (problems.Count > 0 ? " · 문제 " + problems.Count + "건" : "") + (held.Count > 0 ? " · 확인 필요 " + held.Count + "건" : ""); OrderSync.SaveRecord(rc); }
+                ReportMissing(orders, held, problems);
+                if (good.Count == 0) { StockLog(problems.Count > 0 ? "주문을 읽지 못해 발주하지 못했습니다." : "새로 발주할 주문이 없습니다."); return !retry; }
                 foreach (var o in good) StockLog("  · " + o);
 
                 // 사업자(계정 1·2·3)별로 분리 발주
-                var byAccount = good.GroupBy(o => string.IsNullOrEmpty(o.Account) ? "1" : o.Account).ToList();
-                foreach (var grp in byAccount)
+                foreach (var grp in good.GroupBy(o => string.IsNullOrEmpty(o.Account) ? "1" : o.Account).ToList())
                 {
                     string accId = grp.Key;
                     var accOrders = grp.ToList();
@@ -2207,22 +2265,33 @@ namespace SalesTool
                     if (cred == null || !cred.HasSeller)
                     {
                         StockLog("※ [계정 " + accId + "] msgood 로그인 필요 (발주 건너뜀 - 대기 주문 " + accOrders.Count + "건)");
-                        Phone("⚠ [계정 " + accId + "] msgood 로그인 필요: 대기 주문 " + accOrders.Count + "건");
-                        Notify("계정 " + accId + " msgood 로그인 필요", "계정 #" + accId + "의 msgood4u 셀러 로그인 정보가 없습니다.\n[설정] 탭의 계정 #" + accId + " 줄에서 [msgood 로그인]을 완료해 주세요.\n\n발주 대기 주문: " + accOrders.Count + "건");
+                        OrderAlert("cred" + accId, "계정 " + accId + " msgood 로그인 필요", "계정 #" + accId + "의 msgood4u 셀러 로그인 정보가 없습니다.\n[설정] 탭의 계정 #" + accId + " 줄에서 [msgood 로그인]을 완료해 주세요.\n\n발주 대기 주문: " + accOrders.Count + "건");
                         continue;
                     }
 
+                    // '결과 확인 필요'는 msgood [발주]를 누르기 바로 전에만 적음 (그 전에 멈춘 주문은 다음 차수에 다시 함)
+                    Action mark = () => { var rp = OrderSync.LoadRecord(); foreach (var o in accOrders) rp.Pending[o.Key] = DateTime.Now.ToString("yyyy-MM-dd HH:mm"); OrderSync.SaveRecord(rp); };
+                    var res = await msgood.BulkOrder(OrderSync.BuildExcel(accOrders), auto, StockLog, cred, mark);
+                    if (res.BadLine)
+                    {
+                        // 품절 주문 하나 때문에 다른 주문까지 계속 막히지 않게: 막힌 주문만 빼고 나머지를 발주
+                        var bad = new List<StoreOrder>();
+                        if (accOrders.Count > 1)
+                        {
+                            StockLog("발주할 수 없는 주문을 찾는 중... (" + accOrders.Count + "건)");
+                            accOrders = await OrderSync.WithoutBad(accOrders, l => msgood.BulkOrder(OrderSync.BuildExcel(l), false, StockLog, cred), bad);
+                        }
+                        else { accOrders[0].Problem = "msgood 에서 발주할 수 없음 (품절·상품번호 확인): " + res.Message; bad.AddRange(accOrders); accOrders = new List<StoreOrder>(); }
+                        ReportMissing(bad, new List<StoreOrder>(), new List<string>());
+                        if (accOrders.Count == 0) continue;
+                        if (bad.Count > 0) res = await msgood.BulkOrder(OrderSync.BuildExcel(accOrders), auto, StockLog, cred, mark);
+                    }
                     var rec = OrderSync.LoadRecord();
-                    foreach (var o in accOrders) rec.Pending[o.Key] = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-                    OrderSync.SaveRecord(rec);
-
-                    var res = await msgood.BulkOrder(OrderSync.BuildExcel(accOrders), submit: auto, StockLog, cred);
-                    rec = OrderSync.LoadRecord();
                     if (res.Ordered)
                     {
                         foreach (var o in accOrders)
                         {
-                            rec.Pending.Remove(o.Key);
+                            rec.Pending.Remove(o.Key); rec.Force.Remove(o.Key);
                             rec.Done[o.Key] = new OrderDone { Market = o.Market, Account = o.Account, Key = o.Key, OrderId = o.OrderId, ProductOrderId = o.ProductOrderId, ShipmentBoxId = o.ShipmentBoxId,
                                 VendorItemId = o.VendorItemId, Code = o.Code, Qty = o.Qty, Orderer = o.Orderer, Receiver = o.Receiver, OrderedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
                         }
@@ -2235,21 +2304,96 @@ namespace SalesTool
                     {
                         StockLog("✖ [계정 " + accId + "] " + res.Message);
                         Phone("⚠ [계정 " + accId + "] 발주 결과 확인 필요: " + res.Message);
-                        Notify("[계정 " + accId + "] 발주 결과 확인 필요", res.Message + "\n\n" + string.Join("\n", accOrders.Select(o => o.ToString()).Take(15)));
+                        Notify("[계정 " + accId + "] 발주 결과 확인 필요", res.Message + "\n\n확인한 뒤 [품절·판매] 탭의 [발주 안 된 주문 확인]에서 처리해 주세요.\n\n" + string.Join("\n", accOrders.Select(o => o.ToString()).Take(15)));
                     }
+                    else if (!auto && res.Uploaded && res.Shortage <= 0)
+                        StockLog("[계정 " + accId + "] " + res.Message + " (확인만 했고 발주는 " + NextOrderSlot() + "에 합니다)");
                     else
                     {
                         foreach (var o in accOrders) rec.Pending.Remove(o.Key);
                         if (res.Shortage > 0) rec.LastShortage = DateTime.Now.ToString("MM-dd HH:mm") + " [계정 " + accId + "] " + res.Message;
+                        else retry = true;
                         OrderSync.SaveRecord(rec);
                         StockLog("✖ [계정 " + accId + "] " + res.Message);
-                        Phone((res.Shortage > 0 ? "⚠ [계정 " + accId + "] 적립금 부족: " : "✖ [계정 " + accId + "] 발주 못 함: ") + res.Message + "\n(대기 주문 " + accOrders.Count + "건, 다음 " + NextOrderSlot() + "에 다시 시도)");
-                        Notify(res.Shortage > 0 ? "[계정 " + accId + "] 적립금 부족" : "[계정 " + accId + "] 발주하지 못했습니다", res.Message + "\n\n계정 #" + accId + " 발주 대기 주문 " + accOrders.Count + "건. 다음 " + NextOrderSlot() + "에 다시 시도합니다.");
+                        string tail = "\n\n계정 #" + accId + " 발주 대기 주문 " + accOrders.Count + "건. 다음 " + NextOrderSlot() + "에 다시 시도합니다.";
+                        if (res.Shortage > 0) OrderAlert("short" + accId + DateTime.Now.ToString("HH"), "[계정 " + accId + "] 적립금 부족", res.Message + tail);
+                        else OrderAlert("fail" + accId + DateTime.Now.ToString("HH"), "[계정 " + accId + "] 발주하지 못했습니다", res.Message + tail);
                     }
                 }
             }
-            catch (Exception ex) { StockLog("자동 발주 오류: " + ex.Message); }
+            catch (Exception ex) { retry = true; StockLog("자동 발주 오류: " + ex.Message); OrderAlert("err" + DateTime.Now.ToString("HH"), "자동 발주 오류", ex.Message); }
             finally { orderBusy = false; }
+            return !retry;
+        }
+
+        // 휴대폰 + 화면 알림. 같은 알림은 하루 한 번
+        bool OrderAlert(string key, string title, string msg)
+        {
+            var rec = OrderSync.LoadRecord(); string today = DateTime.Now.ToString("yyyy-MM-dd"), was;
+            if (rec.Alerted.TryGetValue(key, out was) && was == today) return false;
+            foreach (var k in rec.Alerted.Where(kv => kv.Value != today).Select(kv => kv.Key).ToList()) rec.Alerted.Remove(k);
+            rec.Alerted[key] = today; OrderSync.SaveRecord(rec);
+            Phone("⚠ " + title + "\n" + msg); Notify(title, msg);
+            return true;
+        }
+
+        // 자동 발주에서 빠진 주문·못 읽은 스토어를 이유와 함께 알림 (예전에는 기록에만 남아 아무도 모르고 지나갔음)
+        void ReportMissing(List<StoreOrder> orders, List<StoreOrder> held, List<string> problems)
+        {
+            foreach (var p in problems) { StockLog("※ " + p); OrderAlert("prob" + p, "스토어 주문을 읽지 못했습니다", p + "\n\n이 문제가 풀릴 때까지 이 스토어의 주문은 자동 발주·적립금 알림이 되지 않습니다.\n그동안 msgood 에서 직접 발주한 주문은 스토어에서 [발주확인]을 눌러 두세요 (문제가 풀린 뒤 두 번 발주되지 않게)."); }
+            var bad = orders.Where(o => o.Problem != null).Concat(held).ToList();
+            foreach (var o in bad) StockLog("※ 자동 발주 안 함: " + o + (o.Hold != null ? " (" + o.Hold + ")" : ""));
+            var rec = OrderSync.LoadRecord(); string today = DateTime.Now.ToString("yyyy-MM-dd"), was;
+            var fresh = bad.Where(o => !(rec.Alerted.TryGetValue("o" + o.Key, out was) && was == today)).ToList();
+            var lines = fresh.Select(o => o.Market + " #" + o.Account + " " + o.OrderId + " [" + (o.Code ?? "?") + " x" + o.Qty + "]\n   → " + (o.Hold ?? o.Problem)).ToList();
+            if (rec.Pending.Count > 0 && !(rec.Alerted.TryGetValue("pending", out was) && was == today)) lines.Add("발주를 눌렀지만 결과를 확인 못 한 주문 " + rec.Pending.Count + "건\n   → msgood 주문내역에서 확인해 주세요");
+            if (lines.Count == 0) return;
+            foreach (var o in fresh) rec.Alerted["o" + o.Key] = today;
+            if (rec.Pending.Count > 0) rec.Alerted["pending"] = today;
+            OrderSync.SaveRecord(rec);
+            string msg = string.Join("\n", lines.Take(20)) + "\n\n[품절·판매] 탭 → [발주 안 된 주문 확인]에서 처리해 주세요.";
+            Phone("⚠ 자동 발주에서 빠진 주문이 있습니다\n" + msg); Notify("자동 발주에서 빠진 주문이 있습니다", msg);
+        }
+
+        // [발주 안 된 주문 확인]: 최근 14일 주문 중 발주 안 된 것과 이유. 고른 주문은 다음 차수에 자동 발주
+        async Task ShowMissingOrders()
+        {
+            if (orderBusy) { StockLog("발주 작업 중입니다. 잠시 뒤 다시 눌러 주세요."); return; }
+            StockLog("발주 안 된 주문 확인 중...");
+            var problems = new List<string>(); var held = new List<StoreOrder>(); List<StoreOrder> orders;
+            try { orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems, held, 14)); }
+            catch (Exception ex) { StockLog("주문 확인 오류: " + ex.Message); return; }
+            var rec = OrderSync.LoadRecord();
+            var items = new List<Tuple<string, string>>();   // 글자, 다시 넣을 수 있으면 Key
+            foreach (var p in problems) items.Add(Tuple.Create("✖ " + p, (string)null));
+            foreach (var kv in rec.Pending) items.Add(Tuple.Create("? 결과 확인 필요 (" + kv.Value + ") " + kv.Key, kv.Key));
+            foreach (var o in held) items.Add(Tuple.Create("‖ " + (o.PaidAt != null ? o.PaidAt.Value.ToString("MM-dd HH:mm") + " " : "") + o + " — " + o.Hold, o.Problem == null ? o.Key : null));
+            foreach (var o in orders.Where(o => o.Problem != null)) items.Add(Tuple.Create("✖ " + o, (string)null));
+            foreach (var o in orders.Where(o => o.Problem == null)) items.Add(Tuple.Create("○ 다음 " + NextOrderSlot() + "에 발주할 주문: " + o, (string)null));
+            StockLog("발주 안 된 주문: 문제 " + problems.Count + "건 · 결과 확인 필요 " + rec.Pending.Count + "건 · 보류 " + held.Count + "건 · 발주 못 함 " + orders.Count(o => o.Problem != null) + "건 · 발주 예정 " + orders.Count(o => o.Problem == null) + "건");
+            if (items.Count == 0) { MessageBox.Show(this, "최근 14일 동안 발주 안 된 결제완료 주문이 없습니다.", Text); return; }
+            using (var f = new Form { Text = "발주 안 된 주문", Width = 1000, Height = 520, StartPosition = FormStartPosition.CenterParent })
+            {
+                var lb = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, HorizontalScrollbar = true, IntegralHeight = false };
+                foreach (var it in items) lb.Items.Add(it.Item1);
+                lb.ItemCheck += (s, e) => { if (items[e.Index].Item2 == null) e.NewValue = CheckState.Unchecked; };
+                var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(6) };
+                bar.Controls.Add(Btn("체크한 주문을 자동 발주에 넣기", () =>
+                {
+                    var keys = lb.CheckedIndices.Cast<int>().Select(i => items[i].Item2).Where(k => k != null).ToList();
+                    if (keys.Count == 0) { MessageBox.Show(f, "발주할 주문에 체크해 주세요. (? 또는 ‖ 표시만 체크됩니다)", Text); return; }
+                    if (MessageBox.Show(f, "주문 " + keys.Count + "건을 다음 " + NextOrderSlot() + "에 msgood 적립금으로 발주합니다.\n\nmsgood 에서 이미 직접 발주한 주문이면 두 번 발주됩니다. msgood 주문내역에 없는 것을 확인하셨나요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    var r = OrderSync.LoadRecord();
+                    foreach (var k in keys) { r.Pending.Remove(k); if (!r.Force.Contains(k)) r.Force.Add(k); }
+                    OrderSync.SaveRecord(r);
+                    StockLog("주문 " + keys.Count + "건을 자동 발주에 넣었습니다. 다음 " + NextOrderSlot() + "에 발주합니다.");
+                    f.Close();
+                }));
+                bar.Controls.Add(Btn("닫기", () => f.Close()));
+                var note = new Label { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), Text = "? 발주 결과를 확인 못 함   ‖ 두 번 발주될 수 있어 멈춰 둔 주문   ✖ 발주할 수 없음   ○ 다음 차수에 발주할 주문\nmsgood 에서 이미 직접 발주한 주문은 체크하지 마세요." };
+                f.Controls.Add(lb); f.Controls.Add(note); f.Controls.Add(bar);
+                f.ShowDialog(this);
+            }
         }
 
         // ── 적립금 확인: 적립 10분 전, 지금 발주할 주문을 미리보기로 올려 적립금이 모자란지 봄 (발주는 하지 않음)
@@ -2261,9 +2405,11 @@ namespace SalesTool
             {
                 StockLog("── 적립금 확인 (" + slot + " 10분 전) ──");
                 var problems = new List<string>();
-                var orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems));
+                var held = new List<StoreOrder>();
+                var orders = await Task.Run(() => OrderSync.FetchNew(set, StockLog, problems, held));
+                ReportMissing(orders, held, problems);
                 var good = orders.Where(o => o.Problem == null).Take(100).ToList();
-                if (good.Count == 0) { StockLog("발주할 주문이 없어 적립금 확인을 건너뜁니다."); return; }
+                if (good.Count == 0) { StockLog(problems.Count > 0 ? "주문을 읽지 못해 적립금 확인을 못 했습니다." : "발주할 주문이 없어 적립금 확인을 건너뜁니다."); return; }
 
                 var byAccount = good.GroupBy(o => string.IsNullOrEmpty(o.Account) ? "1" : o.Account).ToList();
                 foreach (var grp in byAccount)
@@ -2279,6 +2425,15 @@ namespace SalesTool
                         continue;
                     }
                     var res = await msgood.BulkOrder(OrderSync.BuildExcel(accOrders), false, StockLog, cred);
+                    if (res.BadLine && accOrders.Count > 1)
+                    {
+                        // 품절 주문이 섞여 있으면 빼고 나머지로 적립금을 봄
+                        var bad = new List<StoreOrder>();
+                        accOrders = await OrderSync.WithoutBad(accOrders, l => msgood.BulkOrder(OrderSync.BuildExcel(l), false, StockLog, cred), bad);
+                        ReportMissing(bad, new List<StoreOrder>(), new List<string>());
+                        if (accOrders.Count == 0) continue;
+                        if (bad.Count > 0) res = await msgood.BulkOrder(OrderSync.BuildExcel(accOrders), false, StockLog, cred);
+                    }
                     if (res.Shortage > 0)
                     {
                         var rec = OrderSync.LoadRecord(); rec.LastShortage = DateTime.Now.ToString("MM-dd HH:mm") + " [계정 " + accId + "] " + res.Message; OrderSync.SaveRecord(rec);
@@ -2286,7 +2441,11 @@ namespace SalesTool
                         Phone("⚠ [계정 " + accId + "] 적립금 부족 (" + slot + " 10분 전): " + res.Message + "\n대기 주문 " + accOrders.Count + "건. 적립 시간 전에 적립금을 넣어 주세요. 다음 발주 " + NextOrderSlot());
                         Notify("[계정 " + accId + "] 적립금 부족", res.Message + "\n\n" + slot + " 적립 전에 적립금을 넣어 주세요.\n계정 #" + accId + " 대기 주문 " + accOrders.Count + "건, 다음 발주 " + NextOrderSlot());
                     }
-                    else StockLog("[계정 " + accId + "] 적립금 확인: " + res.Message);
+                    else
+                    {
+                        StockLog("[계정 " + accId + "] 적립금 확인: " + res.Message);
+                        if (!res.Uploaded || res.BadLine) OrderAlert("credit" + accId, "[계정 " + accId + "] 적립금을 확인하지 못했습니다", res.Message + "\n\n대기 주문 " + accOrders.Count + "건, 다음 발주 " + NextOrderSlot());
+                    }
                 }
             }
             catch (Exception ex) { StockLog("적립금 확인 오류: " + ex.Message); }
@@ -2318,8 +2477,10 @@ namespace SalesTool
                 if (rec.LastShortage != null) L.Add("마지막 적립금 부족: " + rec.LastShortage);
 
                 var problems = new List<string>();
-                var orders = await Task.Run(() => OrderSync.FetchNew(set, m => { }, problems));
+                var held = new List<StoreOrder>();
+                var orders = await Task.Run(() => OrderSync.FetchNew(set, m => { }, problems, held));
                 var good = orders.Where(o => o.Problem == null).ToList();
+                foreach (var o in held.Take(5)) { L.Add("⚠ 자동 발주에서 멈춰 둔 주문: " + o.Market + " #" + o.Account + " " + o.OrderId + " (" + o.Hold + ")"); warn = true; }
                 L.Add("지금 발주 대기 주문: " + good.Count + "건");
                 foreach (var o in orders.Where(o => o.Problem != null).Take(5)) { L.Add("⚠ 발주 못 하는 주문: " + o.Market + " #" + o.Account + " " + o.OrderId + " (" + o.Problem + ")"); warn = true; }
                 foreach (var p in problems.Take(5)) { L.Add("⚠ 스토어 주문 조회 문제: " + p); warn = true; }
@@ -2396,7 +2557,11 @@ namespace SalesTool
                         catch (Exception ex) { StockLog("✖ 송장 입력 오류 " + d.Market + " " + d.OrderId + ": " + ex.Message); }
                     }
                 }
-                OrderSync.SaveRecord(rec);
+                {
+                    var now2 = OrderSync.LoadRecord();   // 송장을 읽는 동안 새로 발주한 기록을 덮어쓰지 않게 송장만 옮김
+                    foreach (var d in todo.Where(d => !string.IsNullOrEmpty(d.Tracking))) now2.Done[d.Key] = d;
+                    OrderSync.SaveRecord(now2);
+                }
                 StockLog("송장 총 " + totalSent + "건 입력했습니다.");
                 if (totalSent > 0) Phone("✔ 송장 " + totalSent + "건 입력했습니다.");
             }
@@ -2487,7 +2652,7 @@ namespace SalesTool
             autoOrder.CheckedChanged += (s, e) => { set.AutoOrder = autoOrder.Checked; Store.Save(Store.SettingsPath, set); StockLog(set.AutoOrder ? "자동 발주를 켰습니다." : "자동 발주를 껐습니다."); };
             var courier = new TextBox { Width = 110, Text = set.DefaultCourier };
             courier.Leave += (s, e) => { set.DefaultCourier = courier.Text.Trim(); Store.Save(Store.SettingsPath, set); };
-            top.Controls.Add(Row(autoOrder, Btn("지금 주문 확인·발주", () => OrderRun(false)), Btn("지금 송장 입력", () => TrackRun()), Lbl("기본 택배사"), courier,
+            top.Controls.Add(Row(autoOrder, Btn("지금 주문 확인 (발주는 정해진 시각에)", async () => { await OrderRun(false); }), Btn("발주 안 된 주문 확인", async () => { await ShowMissingOrders(); }), Btn("지금 송장 입력", () => TrackRun()), Lbl("기본 택배사"), courier,
                 Btn("발주 시험 (실제 발주 안 함)", async () =>
                 {
                     // 가짜 주문 1줄(22266 1개)을 올려 금액·적립금 계산만 보고 지움

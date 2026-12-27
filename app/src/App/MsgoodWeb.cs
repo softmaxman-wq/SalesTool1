@@ -53,7 +53,7 @@ namespace SalesTool
 
         public class BulkResult
         {
-            public bool Ordered, Uploaded, Unknown;
+            public bool Ordered, Uploaded, Unknown, BadLine;   // BadLine = 품절 등으로 발주할 수 없는 줄이 있음
             public long Total = -1, Balance = -1, Shortage;
             public int Rows, NoSell;
             public string Message;
@@ -107,10 +107,11 @@ namespace SalesTool
         }
 
         // 상품대량발주: 엑셀(HTML 표)을 올려 금액·적립금을 보고, submit 이면 적립금이 충분할 때 발주까지
-        public async Task<BulkResult> BulkOrder(string excelHtml, bool submit, Action<string> log, MsgoodCred cred = null)
+        //  beforeSubmit: 실제 [발주]를 누르기 바로 전에 부름 (결과 확인이 필요한 주문으로 적어 두려고)
+        public async Task<BulkResult> BulkOrder(string excelHtml, bool submit, Action<string> log, MsgoodCred cred = null, Action beforeSubmit = null)
         {
-            var r = new BulkResult();
-            await Gate.WaitAsync();
+            var r = new BulkResult(); bool submitted = false;
+            if (!await Gate.WaitAsync(TimeSpan.FromMinutes(4))) { r.Message = "msgood4u 화면이 다른 작업에 멈춰 있어 발주하지 못했습니다. 화면에 뜬 창을 닫거나 판매도구를 껐다 켜 주세요."; return r; }
             armed = true;
             try
             {
@@ -136,18 +137,23 @@ namespace SalesTool
                     r.Total = mt.Success ? long.Parse(mt.Groups[1].Value.Replace(",", "")) : Num(st, "pay");
                     r.Balance = mb.Success ? long.Parse(mb.Groups[1].Value.Replace(",", "")) : Num(st, "isPoint");
                     r.Shortage = Math.Max(0, r.Total - r.Balance);
+                    await ClearUploaded();   // 올린 줄이 남아 다음 발주에 섞이지 않게
                     r.Message = "적립금이 " + r.Shortage.ToString("#,0") + "원 모자랍니다 (발주 총액 " + r.Total.ToString("#,0") + "원 / 적립금 잔액 " + r.Balance.ToString("#,0") + "원)";
                     return r;
                 }
                 if (st == null) { r.Message = "대량발주 화면을 읽지 못했습니다. " + dlg; return r; }
                 r.Rows = (int)Num(st, "rows"); r.NoSell = (int)Math.Max(0, Num(st, "nosell")); r.Total = Num(st, "pay"); r.Balance = Num(st, "isPoint");
                 r.Uploaded = r.Rows > 0;
+                if (!r.Uploaded && (r.NoSell > 0 || Convert.ToString(st["msg"]).Contains("불가능")))
+                { r.BadLine = true; r.Message = "발주할 수 없는 상품입니다 (품절·상품번호 오류 등): " + Convert.ToString(st["msg"]); await ClearUploaded(); return r; }
                 if (!r.Uploaded) { r.Message = "msgood4u 가 발주 목록을 만들지 못했습니다. " + dlg + " " + Convert.ToString(st["msg"]); return r; }
-                if (Convert.ToString(st["btn"]) == "none") { r.Message = "발주할 수 없는 줄이 있습니다 (품절·상품번호 오류 등): " + Convert.ToString(st["msg"]); await ClearUploaded(); return r; }
+                if (Convert.ToString(st["btn"]) == "none") { r.BadLine = true; r.Message = "발주할 수 없는 줄이 있습니다 (품절·상품번호 오류 등): " + Convert.ToString(st["msg"]); await ClearUploaded(); return r; }
                 if (!submit) { r.Message = "미리보기: " + r.Rows + "줄, 발주 총액 " + r.Total.ToString("#,0") + "원, 적립금 " + r.Balance.ToString("#,0") + "원"; await ClearUploaded(); return r; }
 
                 log("msgood4u 발주하는 중... (" + r.Rows + "줄, " + r.Total.ToString("#,0") + "원)");
                 lock (Dialogs) Dialogs.Clear();
+                if (beforeSubmit != null) beforeSubmit();
+                submitted = true;
                 await view.CoreWebView2.ExecuteScriptAsync("excelRegFormCheck(document.excelRegForm)");
                 for (int i = 0; i < 40; i++)
                 {
@@ -161,7 +167,7 @@ namespace SalesTool
                 r.Unknown = true; r.Message = "발주 결과 메시지를 받지 못했습니다 (" + dlg + "). msgood4u 주문/배송조회에서 확인해 주세요.";
                 return r;
             }
-            catch (Exception ex) { r.Unknown = true; r.Message = "발주 중 오류: " + ex.Message; return r; }
+            catch (Exception ex) { r.Unknown = submitted; r.Message = "발주 중 오류: " + ex.Message; return r; }
             finally { armed = false; Gate.Release(); }
         }
 
