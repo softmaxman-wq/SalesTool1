@@ -61,6 +61,20 @@ namespace SalesTool
             return res;
         }
 
+        // 엑셀에 이미 재어 둔 상품수·검색량 (네이버를 다시 읽지 않아도 됨)
+        static Dictionary<string, BookKw> index; static BookData indexOf;
+        public static BookKw Find(string word)
+        {
+            var d = Data;
+            if (index == null || !ReferenceEquals(indexOf, d))
+            {
+                var ix = new Dictionary<string, BookKw>();
+                foreach (var k in (d.topics ?? new List<BookTopic>()).SelectMany(t => t.kws ?? new List<BookKw>())) if (k.v > 0 && k.t >= 0) ix[Key(k.w)] = k;
+                index = ix; indexOf = d;
+            }
+            BookKw r; return index.TryGetValue(Key(word), out r) ? r : null;
+        }
+
         // 이 상품에 쓸 사전 검색어 (FromBook = true, 같은 상품번호 묶음이면 BookMine)
         public static List<KwRow> Candidates(Job job, string seed, string coreWord)
         {

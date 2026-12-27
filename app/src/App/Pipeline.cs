@@ -716,6 +716,59 @@ namespace SalesTool
                 }
             }
 
+            // 엑셀 방식 상품명 후보: 연관 검색어 중 복합 검색어를 역할별로 골라 상품수(배율)를 잼. 엑셀에 이미 잰 말은 네이버를 읽지 않음
+            {
+                var hideB = rows.Where(r => r.Excluded == "브랜드" || r.Excluded == "브랜드(학습)" || r.Excluded == "인물").Select(r => Key(r.Word)).Concat(nameBrands).Concat(brands).Where(b => b.Length >= 2 && !Key(seed).Contains(b)).Distinct().ToList();
+                var have = new HashSet<string>(rows.Where(r => r.Total >= 0 || r.Excluded != null).Select(r => Key(r.Word)).Concat(job.Concern.Select(c => Key(c.Word))));
+                string coreK = Key(CategoryCoreWord(job) ?? seed.Split(' ')[0]), seedK = Key(seed.Split(' ')[0]);
+                string textK = Key((job.Name ?? "") + " " + (job.OcrText ?? ""));
+                bool seedIsBrand = Naming.IsSeedBrand(seed.Split(' ')[0]);
+                Func<string, bool> near = k => (!seedIsBrand && k.Contains(seedK)) || k.Contains(coreK);   // 이 상품 종류 이름이 든 말
+                // 종류 이름이 든 말: 붙은 말(람노서스·초임계)이 이 상품에 적혀 있거나 대상·고민 말이어야 (덴프스유산균·닥터에디션비타민D 같은 남의 상표는 안 씀)
+                Func<string, bool> grounded = k =>
+                {
+                    string rest = k.Replace(coreK, " ").Replace(seedK, " ").Replace(" ", "");
+                    if (rest.Length == 0) return false;
+                    return textK.Contains(rest) || SheetNames.GenericRest.IsMatch(rest);
+                };
+                // 종류 이름이 없는 말(눈떨림영양제·다리에쥐날때): 이 상품 상세의 기능 말이 들었거나 고민을 말하는 말. 검색 결과 카테고리로 한 번 더 확인
+                var funcKeys = rows.Skip(1).Where(r => r.Excluded == null && r.Mentioned && r.Function && Key(r.Word).Length >= 2).Select(r => Key(r.Word)).ToList();
+                Func<string, bool> need = k => supplement && leaf != null && Regex.IsMatch(k, "(할때|날때|일때|올때|음식|영양제)$") && (funcKeys.Any(k.Contains) || Regex.IsMatch(k, "(할때|날때|일때|올때)$") || Naming.IsAudienceSupplement(k));
+                var pool = fullRel.Where(kv => kv.Value >= Naming.MinVolume && kv.Value <= 100000 && Key(kv.Key).Length >= 4 && Key(kv.Key).Length <= 12 && !have.Contains(Key(kv.Key))
+                                            && !learn.IsBrand(kv.Key) && !learn.IsExcluded(kv.Key) && !Naming.IsKnownBrand(kv.Key) && !hideB.Any(b => Key(kv.Key).Contains(b))
+                                            && PoolWordOk(job, kv.Key, false) && !SubIngredientSupplement(job, kv.Key) && MethodClaimOk(job, kv.Key)
+                                            && (near(Key(kv.Key)) ? grounded(Key(kv.Key)) : need(Key(kv.Key))))
+                                 .Select(kv => new { Row = new KwRow { Word = SearchAd.Clean(kv.Key), Volume = kv.Value, Pool = true }, Role = SheetNames.RoleOf(kv.Key, false), Book = KeywordBook.Find(kv.Key),
+                                                     Score = Math.Log(kv.Value) + 0.35 * Math.Min(10, Key(kv.Key).Length) + (near(Key(kv.Key)) ? 2 : 0) }).ToList();
+                var pick = pool.GroupBy(x => x.Role).SelectMany(g => g.Where(x => x.Book == null).OrderByDescending(x => x.Score).Take(g.Key == SheetNames.Role.Spec ? 5 : 3)
+                                                                  .Concat(g.Where(x => x.Book != null && near(Key(x.Row.Word))).OrderBy(x => x.Book.t / (double)x.Book.v).Take(6))).ToList();
+                foreach (var x in pick)
+                {
+                    if (rows.Any(r => Key(r.Word) == Key(x.Row.Word) && r.Total >= 0)) continue;
+                    if (x.Book != null) x.Row.Total = x.Book.t;
+                    else
+                    {
+                        step("3/6 연관 검색어 상품수 확인 중... (" + x.Row.Word + ")");
+                        try
+                        {
+                            var p = await shop.Read(x.Row.Word, false, step, () => false, null, leaf != null);
+                            if (p == null) continue;
+                            x.Row.Total = p.Total; x.Row.CatChecked = leaf != null; x.Row.CatShare = leaf != null ? share(p) : -1;
+                            if (p.Brands.Any(b => Key(b) == Key(x.Row.Word))) x.Row.Excluded = "브랜드";
+                            // 시작 단어가 안 든 말(다리에쥐날때)은 검색 결과가 이 상품 카테고리일 때만
+                            else if (leaf != null && !near(Key(x.Row.Word)) && x.Row.CatShare < 0.5) x.Row.Excluded = "다른 카테고리";
+                        }
+                        catch (NaverBlocked) { throw; }
+                        catch { continue; }
+                        finally { }
+                        await ShopPause();
+                    }
+                    var ex0 = rows.FirstOrDefault(r => Key(r.Word) == Key(x.Row.Word));
+                    if (ex0 != null) { ex0.Total = x.Row.Total; ex0.Pool = true; if (!ex0.CatChecked) { ex0.CatChecked = x.Row.CatChecked; ex0.CatShare = x.Row.CatShare; } if (ex0.Excluded == null) ex0.Excluded = x.Row.Excluded; }
+                    else rows.Add(x.Row);
+                }
+            }
+
             // 시작 단어의 오타(젓산마그네숨): 오타로 찾는 사람이 많고 경쟁 상품이 적어서 상품명에 꼭 넣음
             string sk0 = Key(seed);
             foreach (var r in rows.Skip(1).Where(r => r.Excluded == null))
@@ -728,7 +781,7 @@ namespace SalesTool
                 foreach (var r in rows.Skip(1).Where(r => r.Excluded == null && !r.Typo))
                 {
                     string k = Key(r.Word);
-                    if (k.Length >= 3 && k.StartsWith(sk0.Substring(0, 2)) && !k.Contains(sk0) && !sk0.Contains(k) && r.InPage <= 2 && Naming.Occ(job.OcrText, r.Word) == 0) r.Excluded = "다른 상품 이름";
+                    if (k.Length >= 3 && k.StartsWith(sk0.Substring(0, 2)) && !k.Contains(sk0) && !sk0.Contains(k) && r.InPage <= 2 && Naming.Occ(job.OcrText, r.Word) == 0 && !r.Pool) r.Excluded = "다른 상품 이름";
                 }
             // 검색량이 거의 없는 오타는 버림
             rows.RemoveAll(r => r.Typo && r.InPage == 0 && r.Volume < Naming.MinVolume);
@@ -1121,7 +1174,7 @@ namespace SalesTool
             var subNames = SubIngredients(job).Concat(SubIngredientNames(job)).Select(Key).Where(x => x.Length >= 2 && !Key(job.Seed).Contains(x)).Distinct().ToList();
             Func<string, bool> nameOk = w =>
             {
-                if (Naming.IsInfoQuery(w) || Naming.IsDisease(w)) return false;
+                if (Naming.IsNameBadQuery(w) || Naming.IsDisease(w) || Naming.IsJeClaim(w)) return false;
                 if (SubIngredientSupplement(job, w) || subNames.Any(x => Key(w).Contains(x) && !Key(w).Contains(Key(job.Seed)))) return false;   // 부원료 이름이 든 말(빌베리영양제·빌베리루테인)
                 if (!MethodClaimOk(job, w)) return false;
                 var r = rowOf(w);
@@ -1161,7 +1214,7 @@ namespace SalesTool
             job.Names = Naming.BuildForAccounts(job, set, ordered, filler, cextra, w => WordStatOf(job, w));
             // 상품명이 20자도 안 되면 (해삼 해삼왕환) 이 상품에 적힌 말 중 같은 상품을 파는 1페이지 상품명에 3번 이상 나온 말로 채움
             //  (검색량이 적거나 카테고리 확인에서 빠진 말이라도: 해삼환·건해삼·복분자)
-            if (job.Names.ContainsKey("n1_1") && job.Names["n1_1"].Length < Naming.NaverMinLen)
+            var spare = new List<string>();   // 상품에 적힌 말 중 1페이지에도 나온 말: 이름이 짧을 때만
             {
                 var have = new HashSet<string>(ordered.Concat(filler).Select(Key));
                 Func<string, bool> fine = w => Naming.IsCandidate(w) && !Naming.IsDetailStop(w) && !Naming.IsOrigin(w) && !Naming.IsClaimOrDecor(w) && !Naming.IsInfoQuery(w) && !Naming.IsDisease(w)
@@ -1194,7 +1247,8 @@ namespace SalesTool
                     if (fr != null && fr.InPage >= 2 && fr.Excluded == null && !have.Contains(Key(fr.Word))) backup.Insert(0, fr.Word);
                 }
                 backup = backup.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (backup.Count > 0)
+                spare = backup;
+                if (backup.Count > 0 && job.Names.ContainsKey("n1_1") && job.Names["n1_1"].Length < Naming.NaverMinLen)
                 {
                     filler = filler.Concat(backup).ToList();
                     job.Names = Naming.BuildForAccounts(job, set, ordered, filler, cextra, w => WordStatOf(job, w));
@@ -1202,10 +1256,23 @@ namespace SalesTool
             }
             // 네이버 검색 최적화: 같은 말이 3번 이상 들어가면 "유의어 포함 반복된 단어" 경고 → 같은 말이 든 단어는 2개까지만 (토마토환 구운토마토 토마토)
             foreach (var k in job.Names.Keys.Where(k => k.StartsWith("n")).ToList()) job.Names[k] = Naming.LimitRepeats(job.Names[k], job.Seed);
-            // 유산균 상품: 스토어에서 잘 팔린 상품명 틀(용도 조합어·균 이름·영어 학명·대상·변형 표기)로 다시 짬
-            StoreStyle.Apply(job, ordered.Concat(filler).ToList(), nameOk);
-            // 쿠팡 상품명: 쿠팡샵에서 잘 팔린 긴 틀(대상·나이대·영어 이름, 변형 표기 없음)로 늘림
-            CoupangStyle.Apply(job, ordered.Concat(filler).ToList(), nameOk);
+            // 사장님 키워드 엑셀 방식: 배율 낮은 복합 검색어를 사업자끼리 나눠, 네이버는 공통 낱말을 묶고 쿠팡은 복합어 그대로 (v2.7.0)
+            {
+                var hide = brandSet.Concat(Naming.KnownBrands.Select(Key)).Concat(job.Keywords.Skip(1).Where(k => !k.Use || k.Excluded == "브랜드" || k.Excluded == "브랜드(학습)" || k.Excluded == "인물").Select(k => Key(k.Word)))
+                                   .Concat(firstMaker ? new[] { Key(first) } : new string[0]).Concat(Key(job.Brand).Length >= 2 ? new[] { Key(job.Brand) } : new string[0])
+                                   .Where(b => b.Length >= 2 && !sk.Contains(b)).Distinct().ToList();
+                bool seedBrand = Naming.IsSeedBrand(Regex.Split(job.Seed ?? "", @"\s+")[0]);   // 상표가 시작 단어면 그 오타(내츄럴메이드)도 뺌
+                var cands = SheetCandidates(job, ordered.Concat(filler), w => nameOk(w) && !Naming.IsSeedBrand(w) && !hide.Any(b => Key(w).Contains(b)) && !learned().IsExcluded(w) && !(seedBrand && rowOf(w) != null && rowOf(w).Typo));
+                foreach (var c in cands) c.Tier = learned().IsPreferred(c.Word) ? 0 : c.Tier + (reuse(c.Word) == 2 ? 1 : 0);
+                var good = cands.Where(c => c.Tier <= 3).ToList();
+                var rest = cands.Where(c => c.Tier > 3).OrderBy(c => c.Tier).ThenByDescending(c => Key(c.Word).Contains(sk)).ThenByDescending(c => c.Volume).Select(c => c.Word)
+                                .Concat(ordered.Concat(filler).Where(w => nameOk(w) && Key(w).Length >= 3 && !(StoreStyle.Applies(job) && (StoreStyle.Junk.Contains(w) || StoreStyle.Weak.Contains(w) || StoreStyle.Drift(w, job)))))
+                                .Concat(spare.Where(w => nameOk(w) && PoolWordOk(job, w, false))).Where(w => PoolWordOk(job, w, true) && !Naming.IsSeedBrand(w) && !hide.Any(b => Key(w).Contains(b)))
+                                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(w => WordStatOf(job, w).Volume >= 0 && WordStatOf(job, w).Volume < Naming.MinVolume ? 1 : 0).ToList();   // 거의 안 찾는 말은 맨 끝
+                foreach (var w in Regex.Split(job.Seed ?? "", @"\s+").Skip(1)) if (!rest.Contains(w)) rest.Add(w);   // 제형(캡슐): 그래도 짧을 때만
+                var known = job.Keywords.Skip(1).Where(k => !k.Typo && k.Volume >= 100).Select(k => k.Word);
+                SheetNames.Apply(job, good, rest, known, string.IsNullOrWhiteSpace(set.SharedFolder) ? null : SharedNames.GetUsedNames(set.SharedFolder, job.Code));
+            }
             // 장 대표 PC(상품명 번호가 0이 아닌 PC): 영어 상품명 말(Probiotics·Lactobacillus Plantarum·Omega3)을 빼달라는 요청 (v2.2.6)
             //  대문자 약자(MSM·CLA·EPA·DHA·PS·ZERO)와 rTG 는 성분·표시 이름이라 둠
             if (Naming.PcStyle != 0)
@@ -1227,6 +1294,57 @@ namespace SalesTool
             }
         }
 
+        // 상품명 후보: 키워드 표·고민 키워드·연관 검색어 중 이 상품에 맞고 배율을 아는 말
+        static List<SheetNames.Cand> SheetCandidates(Job job, IEnumerable<string> passed, Func<string, bool> ok)
+        {
+            var res = new Dictionary<string, SheetNames.Cand>();
+            bool pro = StoreStyle.Applies(job);
+            var fine = new HashSet<string>(passed.Select(Key));
+            string sk = Key((job.Seed ?? "").Split(' ')[0]);
+            Action<KwRow, bool> add = (r, vetted) =>
+            {
+                string w = (r.Word ?? "").Trim(), k = Key(w);
+                if (k.Length < 3 || k.Length > 16 || k == sk || res.ContainsKey(k) || r.Excluded != null || !r.Use || !ok(w) || !PoolWordOk(job, w, r.Typo, r.BookMine)) return;
+                if (r.CatChecked && r.CatShare >= 0 && r.CatShare < 0.5) return;
+                string ck = Key(CategoryCoreWord(job) ?? "");
+                if (r.CatChecked && r.CatShare < 0 && !r.InName && !r.Typo && !k.Contains(sk) && !(ck.Length >= 2 && k.Contains(ck)) && Naming.IsConcern(w)) return;   // 이 상품을 찾는 말인지 확인 못 한 고민 말
+                if (!vetted && !fine.Contains(k)) return;
+                if (pro && (StoreStyle.Junk.Contains(w) || StoreStyle.Weak.Contains(w) || StoreStyle.Drift(w, job))) return;
+                long t = r.Total, v = r.Volume;
+                var b = KeywordBook.Find(w); if (b != null) { if (t < 0) t = b.t; if (v <= 0) v = b.v; }
+                long wt; if (t < 0 && job.WordTotals != null && job.WordTotals.TryGetValue(k, out wt)) t = wt;
+                if (v < Naming.MinVolume) return;   // 검색량이 있는 말만 (억지 변형어는 여기서 빠짐)
+                var c = new SheetNames.Cand { Word = w, Volume = v, Ratio = t >= 0 ? t / (double)v : double.MaxValue, Role = SheetNames.RoleOf(w, r.Typo) };
+                c.Tier = SheetNames.TierOf(c.Ratio); res[k] = c;
+            };
+            foreach (var r in job.Keywords.Skip(1)) add(r, r.Typo || r.FromBook || r.Pool);
+            foreach (var r in job.Concern ?? new List<KwRow>()) add(r, true);
+            foreach (var r in job.Related ?? new List<KwRow>()) add(r, false);
+            if (pro) foreach (var t in StoreStyle.BlueWords(job))   // 배율 4 미만으로 확인된 유산균 조합어 (상품에 근거가 있는 것만)
+                if (!res.ContainsKey(Key(t.Item2)) && ok(t.Item2)) res[Key(t.Item2)] = new SheetNames.Cand { Word = t.Item2, Volume = 100, Ratio = 4, Tier = 1, Role = SheetNames.RoleOf(t.Item2, false) };
+            foreach (var w in StoreStyle.PurposeWords(job))
+                if (!res.ContainsKey(Key(w)) && ok(w)) res[Key(w)] = new SheetNames.Cand { Word = w, Volume = 100, Ratio = 3, Tier = 0, Role = SheetNames.RoleOf(w, false) };
+            return res.Values.ToList();
+        }
+
+        // 이 상품의 상품명에 써도 되는 복합 검색어인지 (사실에 맞는지)
+        static readonly Regex ChildRe = new Regex("(아기|유아|영아|어린이|키즈|신생아|이유식|초등|아이(?!스|패스))"), MotherRe = new Regex("(임산부|임신|산모|산후|출산|수유)");
+        static bool PoolWordOk(Job job, string w, bool typo, bool mine = false)
+        {
+            string k = Key(w), nm = job.Name ?? "";
+            if (Naming.IsNameBadQuery(w) || Naming.IsDisease(w) || Naming.IsJeClaim(w) || !Naming.IsCandidate(w)) return false;
+            if (Regex.IsMatch(k, @"\d+(개월|일분)|\d(박스|개|세트|통|병)$")) return false;
+            if (!mine && ChildRe.IsMatch(k) && !Regex.IsMatch(nm, "아기|유아|어린이|키즈|아이|초등|베이비")) return false;   // 아이·임산부 말은 그 대상 상품에만
+            if (!mine && MotherRe.IsMatch(k) && !Regex.IsMatch(nm, "임산부|임신|산모|수유|맘|엽산")) return false;
+            if (k.Contains("천연") || k == "대사유산균") return false;
+            if (Regex.IsMatch(k, "^질(유산균|건강|유래)|여성질") && !Regex.IsMatch(nm + " " + (job.OcrText ?? ""), "(?<![가-힣])(여성)?질\\s*(유산균|건강|유래|내)")) return false;   // '건강해질 유산균'을 질유산균으로 읽지 않게
+            if (nm.Contains("캡슐") && Regex.IsMatch(k, "액상|정제|분말|가루|젤리|구미")) return false;   // 캡슐 상품에 다른 제형
+            var eok = Regex.Match(k, @"(\d+|백|천)억"); if (eok.Success && !Key(nm).Contains(eok.Value)) return false;   // 균수는 상품명에 적힌 것만
+            if (k.Contains("식물성") && Regex.IsMatch(nm + (job.OcrText ?? ""), "피쉬\\s*오일|피시\\s*오일|어유|정어리|엔쵸비|멸치|EPA", RegexOptions.IgnoreCase) && !nm.Contains("식물성")) return false;   // 어유 제품 (캡슐만 식물성)
+            if (ForcedCatPath(job) != null && Regex.IsMatch(k, "유당|천억|액상|낙산|예민한장|열처리")) return false;   // 사장님 지시로 안 쓰는 유산균 말
+            return typo || Naming.TagFilterReason(w, job.Seed, job.Name, job.OcrText) == null;
+        }
+
         // 단어의 상품총수량·월간검색량: 상품명 단어를 따로 확인한 값 → 키워드 표 → 연관 키워드
         static Naming.WordStat WordStatOf(Job job, string w)
         {
@@ -1246,7 +1364,7 @@ namespace SalesTool
             if (job.WordTotals == null) job.WordTotals = new Dictionary<string, long>();
             if (job.WordVolumes == null) job.WordVolumes = new Dictionary<string, long>();
             var extra = new HashSet<string>(Naming.CoupangExtra(job.Name, job.Brand, job.OcrText).Select(Key));
-            var words = new[] { "n1_1", "c1" }.Where(job.Names.ContainsKey).SelectMany(n => Regex.Split(job.Names[n], @"\s+"))
+            var words = job.Names.Keys.Where(n => n.StartsWith("c")).SelectMany(n => Regex.Split(job.Names[n], @"\s+")).Where(w => KeywordBook.Find(w) == null)
                 .Where(w => Key(w).Length >= 2 && !extra.Contains(Key(w))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var todo = words.Where(w => !job.WordTotals.ContainsKey(Key(w)) && (Key(w) == Key(job.Seed) || WordStatOf(job, w).Total < 0) && !WordStatOf(job, w).Typo).Take(10).ToList();
             if (todo.Count == 0) return;

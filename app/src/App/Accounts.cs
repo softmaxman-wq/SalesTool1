@@ -101,7 +101,7 @@ namespace SalesTool
             string clean = Naming.StripDisease(name, out removed);
             if (removed.Count == 0) return name;
             job.Names[key] = clean;
-            string msg = "– " + label + " 상품명에서 질병 이름을 뺌: " + string.Join(", ", removed);
+            string msg = "– " + label + " 상품명에서 질병 이름·약처럼 들리는 말(~제)을 뺌: " + string.Join(", ", removed);
             job.Results.Add(msg); if (log != null) log(msg);
             return clean;
         }

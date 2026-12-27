@@ -20,6 +20,7 @@ namespace SalesTool
         public bool FromDetail;      // 상세 페이지 글자에서 찾은 키워드
         public bool Typo;
         public bool FromBook;        // 사장님 검색어 사전(keyword_book.json)에서 온 말
+        public bool Pool;            // 연관 검색어에서 골라 상품수까지 확인한 복합 검색어 (엑셀 방식 상품명)
         public bool BookMine;        // 사전에서 이 상품번호에 직접 고른 말
         public bool BookProven;      // 쿠팡 광고로 실제 주문이 난 검색어
         public int BookCount;        // 사전 몇 묶음에 나왔나

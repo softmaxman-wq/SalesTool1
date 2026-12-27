@@ -37,6 +37,9 @@ namespace SalesTool
         // 회사 이름처럼 끝나도 보통 말인 것
         static readonly string[] NotCompany = { "건강식품", "기능식품", "가공식품", "발효식품", "수입식품", "자연식품", "유기농식품", "일반식품", "즉석식품", "다이어트식품", "슈퍼푸드", "홍삼식품", "영양식품", "간편식품", "어린이식품" };
 
+        // 시작 단어 자체가 상표인 상품 (5181 네츄럴메이드, 0690 나다): 그 말은 상품명에 안 넣음
+        static readonly Regex SeedBrandRe = new Regex("^(나다|프로비|젤세라|[네내][이츄추]?[처럴]?[럴]?메이드)$");
+        public static bool IsSeedBrand(string w) { return IsKnownBrand(w) || SeedBrandRe.IsMatch(Key(w)); }
         public static bool IsKnownBrand(string w)
         {
             string k = Key(w);
@@ -448,6 +451,18 @@ namespace SalesTool
         // "~증" 으로 끝나는 말은 거의 다 질병 이름 (비대증·건조증·무기력증 등). 인증·보증처럼 질병이 아닌 말만 빼고 막음
         static readonly Regex DiseaseSuffixRe = new Regex("[가-힣]{1,}증$");
         static readonly string[] NotDiseaseJeung = { "인증", "보증", "검증", "확증", "영수증", "자격증", "수료증", "허가증", "확인증", "보관증", "신분증", "면허증", "증명증", "실증", "고증", "논증", "입증", "등록증", "출입증", "가입증", "보증서증" };
+        // 상품명에 안 쓰는 정보 검색어. ~할때·~날때·~음식·~만들기·~빼는법·~에좋은은 사장님 엑셀에서 쓰던 말이라 상품명에 씀 (v2.7.0)
+        //  낮추는·높이는·맑게하는은 효능을 바로 말하는 표현이라 계속 막음
+        static readonly Regex NameQueryBadRe = new Regex("(효능|효과|부작용|추천|가격|후기|순위|차이|뜻$|고르는|고르기|복용|섭취법|먹는법|먹는방법|먹는시간|권장량|함량$|성분$|최소화|낮추는|높이는|맑게|없애는|빠지는|수술|병원|잘하는곳|키트|식물영양제|파는곳|판매처|최저가|코스트코|약국|약사|의사|병원|다이소|올리브영)");
+        public static bool IsNameBadQuery(string w) { return NameQueryBadRe.IsMatch(Key(w)); }
+        // 약처럼 들리는 ~제 (완화제·개선제·버닝제·컷팅제·분해제 …): 상품명 금지 (구청 보건위생과 지적). 영양제·보조제·철분제처럼 식품에 쓰는 말만 둠
+        static readonly Regex JeClaimRe = new Regex("(완화|개선|버닝|컷팅|커팅|컷|분해|억제|촉진|차단|안정|이완|청소|제거|회복|순환|조절|보호|해소|배출|감소|연소|강장|정력|각성|유도|강화|진정)제");
+        static readonly Regex JeOkRe = new Regex("(영양제|보조제|보충제|철분제|엽산제|비타민제|칼슘제|마그네슘제|아연제|미네랄제|유산균제|효소제|식이섬유제|정제|수제|국제|황제|축제|문제|경제|어제|무제)$");
+        public static bool IsJeClaim(string w)
+        {
+            if (JeClaimRe.IsMatch(Key(w))) return true;
+            return Regex.Split(w ?? "", @"\s+").Select(Key).Any(t => t.Length >= 3 && t.EndsWith("제") && !JeOkRe.IsMatch(t));
+        }
         public static bool IsInfoQuery(string w) { return InfoQueryRe.IsMatch(Key(w)); }
         public static bool IsDisease(string w)
         {
@@ -463,13 +478,14 @@ namespace SalesTool
             removed = new List<string>();
             if (string.IsNullOrEmpty(name)) return name;
             var keep = new List<string>();
-            foreach (var t in Regex.Split(name.Trim(), @"\s+")) { if (t.Length > 0 && IsDisease(t)) removed.Add(t); else keep.Add(t); }
+            foreach (var t in Regex.Split(name.Trim(), @"\s+")) { if (t.Length > 0 && (IsDisease(t) || IsJeClaim(t))) removed.Add(t); else keep.Add(t); }
             return string.Join(" ", keep);
         }
         public static string NameBlockReason(KwRow r)
         {
+            if (IsJeClaim(r.Word)) return "약처럼 들리는 ~제 (상품명에 안 씀)";
             if (r.Typo) return null;
-            if (IsInfoQuery(r.Word)) return "정보성 검색어 (쿠팡 검색어로)";
+            if (IsNameBadQuery(r.Word)) return "정보성 검색어 (쿠팡 검색어로)";
             if (IsDisease(r.Word)) return "질병 이름 (상품명에 안 씀)";
             if (r.CatChecked && r.CatShare >= 0 && r.CatShare < 0.5) return "검색하면 다른 카테고리가 주로 나옴 (" + (int)Math.Round(r.CatShare * 100) + "%)";
             return null;

@@ -17,6 +17,7 @@ namespace SalesTool
         // 상품명에 넣지 않는 말 (뜻 없는 말·잘린 말·큰 검색어 나열)
         public static readonly HashSet<string> Junk = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { "CFU", "유해균", "유래", "밸런스", "프로바이오틱", "프로", "식물성", "혼합유산균", "유산균생균", "캡슐유산균", "프로바이오유산균",
+          "비피더스균유산균", "유산균19", "질유래", "질유래유산균", "방귀", "프로비", "대사유산균",
           "프로바이오틱스유산균", "유산균프로바이오틱스", "장에좋은유산균", "대장에좋은유산균", "장유산균", "유산균100억", "보장균수", "프리바이오틱", "프리바이오", "비피더스", "비피도" };
 
         // 균 이름: 라벨·상품명에 나온 말 → 상품명에 쓸 한글, 영어 학명
@@ -105,6 +106,12 @@ namespace SalesTool
             foreach (var x in Blue)
                 if (Regex.IsMatch(all, x[0], RegexOptions.IgnoreCase) && !res.Any(r => r.Item1 == x[1])) res.Add(Tuple.Create(x[1], x[2]));
             return res.Where(r => !BlueBan.IsMatch(r.Item2)).ToList();
+        }
+
+        // msgood 상품명에 적힌 용도의 조합어 (다이어트유산균·쾌변유산균)
+        public static List<string> PurposeWords(Job job)
+        {
+            return !Applies(job) || PurePre(job) ? new List<string>() : Purposes.Where(p => Regex.IsMatch(job.Name ?? "", p[0], RegexOptions.IgnoreCase)).Select(p => p[1]).Distinct().ToList();
         }
 
         // 혼자 쓰면 뜻이 약한 말 (사전 조합어 대장유산균에서 떼어 낸 대장·소장·대사, 글자 인식이 잘못 읽은 간장)
