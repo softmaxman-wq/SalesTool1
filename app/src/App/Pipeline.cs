@@ -923,6 +923,8 @@ namespace SalesTool
             foreach (var b in Naming.KnownBrands)
             {
                 string bk = Key(b);
+                // '90정'+'식품안전관리인증'을 붙여 읽으면 '정식품'이 됨 (6554) → 따로 떨어져 적힌 말일 때만 브랜드로
+                if (bk == "정식품" && !Regex.IsMatch(job.RepText, "(?<![가-힣0-9])정식품(?![가-힣])")) continue;
                 if (bk.Length >= 3 && Regex.IsMatch(bk, "[가-힣]") && rk0.Contains(bk) && !nk0.Contains(bk) && !ok0.Contains(bk)) return b;
             }
             string rk = Key(job.RepText);
