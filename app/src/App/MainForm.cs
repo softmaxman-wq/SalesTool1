@@ -879,7 +879,7 @@ namespace SalesTool
             string n11;
             if (job.Names.TryGetValue("n1_1", out n11) && job.NameWords != null && job.NameWords.Count > 0)
             {
-                var left = Naming.Leftover(n11, job.NameWords, 2);
+                var left = Naming.Leftover(n11, Naming.LeftoverWords(job), 2);
                 if (left.Count > 0) flow.Controls.Add(Note("네이버 브랜드·제조사 칸 (#1 스토어 1개 기준): " + left[0] + (left.Count > 1 ? " / " + left[1] : "") + "  (상품명에 못 넣은 키워드, 스토어마다 그 상품명 기준으로 넣음)"));
             }
             if (job.Status == "오류") flow.Controls.Add(Note("오류: " + job.Error + "  → 왼쪽 [다시 만들기]", Color.Firebrick));

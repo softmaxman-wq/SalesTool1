@@ -237,7 +237,7 @@ namespace SalesTool
                     };
                     item.ExtraImages.AddRange(extras);
                     // 브랜드·제조사 칸: 이 상품명에 못 넣은 키워드 2개
-                    var left = Naming.Leftover(name, job.NameWords, 2);
+                    var left = Naming.Leftover(name, Naming.LeftoverWords(job), 2);
                     if (left.Count > 0) item.BrandName = left[0];
                     if (left.Count > 1) item.MakerName = left[1];
                     any = true;

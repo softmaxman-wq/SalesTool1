@@ -881,6 +881,13 @@ namespace SalesTool
         }
 
         // 상품명에 못 들어간 키워드 (네이버 브랜드·제조사 칸에 넣을 말): 상품명에 없고, 상품명 단어를 이어 붙인 말도 아닌 것
+        // 준 상품명을 쓰는 상품은 지금 상품명 네 줄에 있는 말만 (고치면서 뺀 말 '칸나비디올'이 브랜드 칸에 남던 문제: 21103)
+        public static List<string> LeftoverWords(Job job)
+        {
+            if (!job.NaverOnly) return job.NameWords;
+            return job.Names.Where(x => x.Key.StartsWith("n")).OrderBy(x => x.Key).SelectMany(x => Regex.Split(x.Value ?? "", @"\s+")).Where(w => w.Length > 1).Distinct().ToList();
+        }
+
         public static List<string> Leftover(string name, IEnumerable<string> cands, int n)
         {
             var nameWords = Regex.Split(name ?? "", @"\s+").Where(w => w.Length > 0).ToList();
