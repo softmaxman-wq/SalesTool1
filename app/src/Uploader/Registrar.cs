@@ -549,7 +549,7 @@ namespace ProductUploader
                         string nu;
                         if (!upCache.TryGetValue(src, out nu))
                         {
-                            nu = Regex.Match(NaverDetail("<img src=\"" + src + "\">", log) ?? "", "src=\"([^\"]+)\"").Groups[1].Value;
+                            nu = Regex.Match(NaverDetail("<img src=\"" + src + "\">", log, false) ?? "", "src=\"([^\"]+)\"").Groups[1].Value;
                             upCache[src] = nu;
                         }
                         if (nu.Contains("pstatic.net")) { im["vendorPath"] = nu; im.Remove("cdnPath"); changed++; }
@@ -683,7 +683,7 @@ namespace ProductUploader
 
         // 상세 이미지: msgood 이미지 주소(http://…cafe24.com)는 휴대폰 스마트스토어 앱·미리보기에서 깨짐(보안 연결 아님)
         // → 네이버 이미지 서버에 올려 그 주소로 바꿈. 못 올리면 https 주소로라도 바꿈
-        string NaverDetail(string html, Action<string> log)
+        string NaverDetail(string html, Action<string> log, bool slice = true)
         {
             if (string.IsNullOrEmpty(html)) return html;
             System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
@@ -698,6 +698,21 @@ namespace ProductUploader
                     using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, tmp);
                     try
                     {
+                        // 10MB 넘는 긴 사진은 네이버가 안 받음 → 세로로 잘라 올리고 틈 없이 이어 붙임 (21023: 28MB)
+                        if (slice && new FileInfo(tmp).Length > 9 * 1024 * 1024)
+                        {
+                            var pieces = SliceForCoupang(tmp);
+                            try
+                            {
+                                var urls = new List<string>();
+                                for (int k = 0; k < pieces.Count; k += 10) urls.AddRange(naver.UploadImages(pieces.Skip(k).Take(10).ToList()));
+                                if (urls.Count != pieces.Count || urls.Any(u => string.IsNullOrEmpty(u) || !u.Contains("pstatic.net"))) throw new Exception("네이버 이미지 서버가 주소를 주지 않음");
+                                string imgs = "<div style=\"font-size:0;line-height:0;text-align:center\">" + string.Join("", urls.Select(u => "<img src=\"" + Regex.Replace(u, "^http://", "https://") + "\" style=\"display:block;margin:0 auto;max-width:100%\">")) + "</div>";
+                                html = Regex.Replace(html, "<img[^>]+src=[\"']" + Regex.Escape(src) + "[\"'][^>]*>", m => imgs, RegexOptions.IgnoreCase);
+                                log("큰 상세 이미지를 " + pieces.Count + "장으로 나눠 네이버에 올림"); continue;
+                            }
+                            finally { foreach (var f in pieces) try { File.Delete(f); } catch { } }
+                        }
                         if (new FileInfo(tmp).Length > 9 * 1024 * 1024) throw new Exception("10MB 넘음");
                         var up = naver.UploadImages(new List<string> { tmp });
                         if (up.Count > 0 && !string.IsNullOrEmpty(up[0])) { html = html.Replace(src, up[0]); log("상세 이미지를 네이버에 올림"); continue; }

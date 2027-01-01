@@ -457,7 +457,7 @@ namespace SalesTool
         public static bool IsNameBadQuery(string w) { return NameQueryBadRe.IsMatch(Key(w)); }
         // 약처럼 들리는 ~제 (완화제·개선제·버닝제·컷팅제·분해제 …): 상품명 금지 (구청 보건위생과 지적). 영양제·보조제·철분제처럼 식품에 쓰는 말만 둠
         static readonly Regex JeClaimRe = new Regex("(완화|개선|버닝|컷팅|커팅|컷|분해|억제|촉진|차단|안정|이완|청소|제거|회복|순환|조절|보호|해소|배출|감소|연소|강장|정력|각성|유도|강화|진정)제");
-        static readonly Regex JeOkRe = new Regex("(영양제|보조제|보충제|철분제|엽산제|비타민제|칼슘제|칼륨제|마그네슘제|아연제|로얄제|미네랄제|유산균제|효소제|식이섬유제|정제|수제|국제|황제|축제|문제|경제|어제|무제)$");
+        static readonly Regex JeOkRe = new Regex("(영양제|보조제|보충제|철분제|엽산제|비타민제|칼슘제|칼륨제|마그네슘제|아연제|로얄제|아제|키나제|미네랄제|유산균제|효소제|식이섬유제|정제|수제|국제|황제|축제|문제|경제|어제|무제)$");
         public static bool IsJeClaim(string w)
         {
             if (JeClaimRe.IsMatch(Key(w))) return true;
