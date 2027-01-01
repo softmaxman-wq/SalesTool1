@@ -148,6 +148,8 @@ namespace SalesTool
             try { Pipeline.EnsureNaverImages(job); } catch (Exception ex) { log("네이버용 대표이미지(상표 그대로) 만들기 실패, 상표 가린 이미지로 등록: " + ex.Message); }
             bool any = false;
 
+            if (job.NaverOnly && only == "coupang") throw new Exception("상품명을 직접 준 네이버 전용 상품이라 쿠팡에는 올리지 않습니다.");
+            if (job.NaverOnly && only == null) only = "naver";
             bool doNaver = only != "coupang", doCoupang = only != "naver";
             if (only != null)
             {

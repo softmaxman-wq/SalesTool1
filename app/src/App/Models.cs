@@ -91,6 +91,11 @@ namespace SalesTool
         public List<string> NameWords = new List<string>();   // 상품명에 쓸 수 있는 키워드 전체 (순서대로) → 못 들어간 것은 네이버 브랜드·제조사 칸
         public Dictionary<string, long> WordVolumes = new Dictionary<string, long>();
 
+        // 사장님이 준 상품명(예전 네이버 상품명 엑셀). 있으면 키워드·상품명을 찾지 않고 그대로 쓰고, 네이버에만 올림
+        public Dictionary<string, string> GivenNames = new Dictionary<string, string>();   // "n1_1" → 상품명
+        public string GivenCat;                                                              // 엑셀의 네이버 카테고리 끝 이름 (콘드로이친)
+        public bool NaverOnly { get { return GivenNames != null && GivenNames.Count > 0; } }
+
         // 가격 (index = 개수, 0 은 안 씀)
         public long[] Prices = new long[7];
         public long[] FormulaPrices = new long[7];

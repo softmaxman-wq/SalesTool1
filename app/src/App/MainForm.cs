@@ -557,7 +557,7 @@ namespace SalesTool
                         else if (what == "price") await pipeline.RefreshPrice(job, step);
                         else await pipeline.Draft(job, step);
                         job.Status = "검토 대기"; job.Step = null; job.Pending = null;
-                        if (set.NotifyDraft)
+                        if (set.NotifyDraft && !job.NaverOnly)   // 한꺼번에 100개씩 만드므로 하나하나 알리지 않음
                             Phone("[" + job.Code + "] " + (what == null ? "초안 완료" : what == "price" ? "가격 다시 계산 완료" : "다시 만들기 완료") + ": " + (job.Names.ContainsKey("n1_1") ? job.Names["n1_1"] : "") + (job.Prices[1] > 0 ? " / 1개 " + Won(job.Prices[1]) : " / 가격 없음") + "\n앱 [초안]에서 확인·등록");
                         Status("[" + job.Code + "] " + (what == "keywords" ? "'" + job.Seed + "' 로 키워드·상품명·쿠팡 검색어를 다시 만들었습니다." : what == "tags" ? "쿠팡 검색어 " + job.CoupangTags.Count + "개를 다시 찾았습니다." : "초안을 만들었습니다.") + " 검토 후 [등록]을 누르세요.");
                     }
@@ -955,6 +955,7 @@ namespace SalesTool
 
             // 상품명 (사업자별 차별화)
             flow.Controls.Add(Section("상품명 (사업자별 차별화)"));
+            if (job.NaverOnly) flow.Controls.Add(Note("사장님이 준 상품명으로 만든 네이버 전용 상품입니다. 키워드를 찾지 않고, 쿠팡에는 올리지 않습니다."));
             // 사업자 3개 모두 표시 (휴대폰앱과 같게). '사용 안 함' 사업자도 상품명은 보이고 고칠 수 있음 (등록만 안 함)
             foreach (var plan in set.Accounts)
             {
@@ -964,6 +965,7 @@ namespace SalesTool
                 foreach (var key in NameKeys.Where(k => k.Substring(1, 1) == plan.Id))
                 {
                     bool has = job.Names.ContainsKey(key) && !string.IsNullOrWhiteSpace(job.Names[key]);
+                    if (job.NaverOnly && !has) continue;   // 상품명을 직접 준 네이버 전용 상품
                     if (key.StartsWith("n") && !has && !plan.Counts(plan.NaverCounts).Contains(int.Parse(key.Substring(3)))) continue;
                     if (key.StartsWith("c") && !has && plan.Counts(plan.CoupangCounts).Count == 0) continue;
                     string v; job.Names.TryGetValue(key, out v);
@@ -1216,6 +1218,7 @@ namespace SalesTool
             bool changed = job.Keywords.Count > 0 && (newSeed != job.Seed || newCat != job.NaverCat);
             job.Seed = newSeed;
             if (names) foreach (var kv in nameBoxes) job.Names[kv.Key] = Regex.Replace(kv.Value.Text.Trim(), @"\s+", " ");
+            if (names && job.NaverOnly) foreach (var kv in nameBoxes) if (job.GivenNames.ContainsKey(kv.Key) && job.Names[kv.Key] != "") job.GivenNames[kv.Key] = job.Names[kv.Key];   // 고친 상품명은 [다시 만들기] 때도 그대로
             for (int n = 1; n <= 6; n++) { long p; if (priceBoxes[n] != null && long.TryParse(priceBoxes[n].Text.Replace(",", ""), out p) && p > 0) job.Prices[n] = p; }
             job.NaverCat = naverCatBox.Text.Trim().Length > 0 ? naverCatBox.Text.Trim() : null;
             job.CoupangCat = coupangCatBox.Text.Trim().Length > 0 ? coupangCatBox.Text.Trim() : null;
@@ -1276,7 +1279,7 @@ namespace SalesTool
             if (job.Results.Any(r => r.StartsWith("✖"))) return "일부 실패";
             var use = set.Accounts.Where(a => a.Use).ToList();
             bool naverNeeded = use.Any(a => a.Counts(a.NaverCounts).Any(n => n <= 2));
-            bool coupangNeeded = !job.CoupangBanned && use.Any(a => a.Counts(a.CoupangCounts).Count > 0);
+            bool coupangNeeded = !job.CoupangBanned && !job.NaverOnly && use.Any(a => a.Counts(a.CoupangCounts).Count > 0);
             bool hasNaver = job.Registered_Ids.Keys.Any(k => k.StartsWith("n"));
             bool hasCoupang = job.Registered_Ids.Keys.Any(k => k.StartsWith("c"));
             if (naverNeeded && !hasNaver && hasCoupang) return "쿠팡만 등록";
@@ -2108,7 +2111,7 @@ namespace SalesTool
             // 한 마켓 등록은 '일부 실패' 상품도 함께 (이미 올라간 것은 건너뛰고 빠진 마켓만 올림)
             Func<Job, bool> target = j => j.Status == "검토 대기" || (other != null && (j.Status == other || j.Status == "일부 실패"));
             var order = list.Items.Cast<ListViewItem>().Select(it => (Job)it.Tag).ToList();
-            var review = jobs.Where(target).Where(j => only != "coupang" || !j.CoupangBanned).OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
+            var review = jobs.Where(target).Where(j => only != "coupang" || (!j.CoupangBanned && !j.NaverOnly)).OrderBy(j => { int k = order.IndexOf(j); return k < 0 ? int.MaxValue : k; }).ToList();
             int banned = only == "coupang" ? jobs.Count(j => target(j) && j.CoupangBanned) : 0;
             var ready = review.Where(j => RegisterProblems(j, only != null).Count == 0).ToList();
             var skip = review.Where(j => RegisterProblems(j, only != null).Count > 0).Select(j => "[" + j.Code + "] " + string.Join(", ", RegisterProblems(j, only != null))).ToList();

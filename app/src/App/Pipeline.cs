@@ -155,7 +155,7 @@ namespace SalesTool
         {
             var set = settings(); var learn = learned();
             var keys = SearchAdKeys.Load(Store.Dir);
-            if (!keys.Ready) throw new Exception("api_keys.json 에 네이버 검색광고 키(naver_searchad)가 없습니다. [설정] 탭의 [키 파일 열기]로 넣어 주세요.");
+            if (!keys.Ready && !job.NaverOnly) throw new Exception("api_keys.json 에 네이버 검색광고 키(naver_searchad)가 없습니다. [설정] 탭의 [키 파일 열기]로 넣어 주세요.");
             var ad = new SearchAd(keys);
 
             // 전에 막히거나 꺼져서 멈춘 상품이면 끝낸 단계는 그대로 쓰고 그다음부터 (규칙이 바뀌었거나 이틀이 지났으면 처음부터)
@@ -186,6 +186,7 @@ namespace SalesTool
         {
             var set = settings(); var learn = learned();
             var ad = new SearchAd(SearchAdKeys.Load(Store.Dir));
+            bool given = job.NaverOnly;   // 사장님이 준 상품명: 네이버 쇼핑을 열지 않고 키워드도 찾지 않음
 
             // 상세 페이지 글자부터 읽음: 주 키워드(시작 단어)·키워드·"상품에 있는 말인지" 판단에 씀
             if (job.Stage < 2)
@@ -201,6 +202,8 @@ namespace SalesTool
                 job.HealthNote = ((job.HealthNote ?? "") + " / msgood 대표 사진이 다른 상품이라 상세 페이지의 상품 사진으로 대표이미지를 만듦 — 확인 필요").TrimStart(' ', '/');
             Done(job, 2);
             }
+
+            if (given && job.Stage < 5) { await GivenCategory(job, step); Done(job, 5); }
 
             // 2. 카테고리 먼저 (키워드는 이 네이버 카테고리 안에서 찾음). 다시 만들 때는 예전 카테고리를 버리고 새로 찾음
             if (job.Stage < 3)
@@ -392,7 +395,7 @@ namespace SalesTool
             {
             step("5/6 상품명·가격 만드는 중");
             await MakeNamesSafe(job);
-            try { await FillNameTotals(job, step); } catch (NaverBlocked) { throw; } catch { }
+            if (!given) try { await FillNameTotals(job, step); } catch (NaverBlocked) { throw; } catch { }
             job.DraftNames = new Dictionary<string, string>(job.Names);
             try { await MakeTags(job, step); }
             catch (NaverBlocked) { throw; }   // 막힌 채로 검색어 없이 끝내지 않고, 풀리면 여기부터 이어서
@@ -405,6 +408,29 @@ namespace SalesTool
             // 5. 이미지 + 상세 글자 읽기
             step("6/6 대표이미지·추가이미지 만드는 중 (1~2분)");
             await Task.Run(() => MakeImages(job, step));
+        }
+
+        // 상품명을 받은 상품의 네이버 카테고리·시작 단어(대표이미지 띠에 쓰는 종류 이름). 네이버 쇼핑은 열지 않음
+        async Task GivenCategory(Job job, Action<string> step)
+        {
+            step("2/6 엑셀에 적힌 네이버 카테고리 확인하는 중");
+            job.NaverCat = job.NaverCatName = job.CoupangCat = job.CoupangCatName = null;
+            job.Keywords.Clear();
+            var reg = Accounts.Registrar("1", settings(), false);
+            if (reg == null) throw new Exception("#1 계정 키가 없어 네이버 카테고리를 찾지 못했습니다.");
+            string forced = ForcedCatPath(job);
+            var cat = await Task.Run(() => reg.NaverCategoryByLeaf(job.GivenCat) ?? (forced != null ? reg.NaverCategoryByPath(forced) : null) ?? reg.SuggestNaverCategory(job.Name));
+            if (cat == null) throw new Exception("네이버 카테고리 '" + job.GivenCat + "'을(를) 찾지 못했습니다. 네이버 카테고리 번호를 직접 넣어 주세요.");
+            job.NaverCat = cat.Item1; job.NaverCatName = job.CatPath = cat.Item2; job.DraftNaverCat = job.NaverCat;
+            string leaf = cat.Item2.Split('>').Last().Trim();
+            job.TypeWord = Naming.TypeQueries(job.Name, job.Brand).FirstOrDefault();
+            job.DetailMain = await DetailMainKeyword(job);
+            // 카테고리 이름이 상품명·상세에 나오면 그 이름 (다이어트·쾌변 같은 기능 말이 띠에 올라가지 않게), 아니면 상세의 주 키워드
+            bool leafOk = !Regex.IsMatch(leaf, "기타|/") && (Key(job.Name).Contains(Key(leaf)) || Naming.Occ(job.OcrText, leaf) >= 2);
+            bool mainOk = !string.IsNullOrEmpty(job.DetailMain) && !Naming.BannedFragments.Contains(job.DetailMain) && !Regex.IsMatch(job.DetailMain, "다이어트|쾌변|배변|체지방|건강|영양제|케어");
+            string seed = leaf == "프로바이오틱스" ? "유산균" : leafOk ? leaf : mainOk ? job.DetailMain
+                : !Regex.IsMatch(leaf, "기타|/") ? leaf : job.TypeWord ?? Naming.CoreName(job.Name, job.Brand);
+            job.Seed = job.DraftSeed = seed; job.SeedReason = "상품명을 직접 준 상품 (대표이미지 띠에만 씀)";
         }
 
         // 가격비교 1페이지 → 후보 단어 → 월간검색량 → 브랜드·인물 제외 → 상품총수량
@@ -1148,6 +1174,25 @@ namespace SalesTool
         public void MakeNames(Job job)
         {
             var set = settings();
+            // 사장님이 준 상품명은 그대로 (질병 이름·약처럼 들리는 ~제만 뺌)
+            if (job.NaverOnly)
+            {
+                job.Names = new Dictionary<string, string>();
+                var all = new List<string>();
+                job.Results.RemoveAll(r => r.StartsWith("– 준 상품명에서 뺀 말"));
+                var gone = new List<string>();
+                foreach (var kv in job.GivenNames)
+                {
+                    List<string> removed;
+                    string nm = Naming.StripDisease(kv.Value, out removed);
+                    gone.AddRange(removed);
+                    job.Names[kv.Key] = Regex.Replace(nm.Trim(), @"\s+", " ");
+                    all.AddRange(job.Names[kv.Key].Split(' '));
+                }
+                if (gone.Count > 0) job.Results.Add("– 준 상품명에서 뺀 말: " + string.Join(", ", gone.Distinct()));
+                job.NameWords = all.Where(w => w.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                return;
+            }
             // 상품명에 못 쓰는 단어(위험 단어, 상품에 없는 유기농·파우더 등)는 [쿠팡 검색어]로
             string mine = Key((job.Name ?? "") + " " + (job.OcrText ?? ""));
             int seedOcc = Math.Max(3, Naming.Occ(job.OcrText, job.Seed));
@@ -1452,6 +1497,7 @@ namespace SalesTool
         // 쿠팡 자동완성에 실제로 나오는 검색어로 (예: 아기 → "아기 오트밀", 그래놀라 → "그래놀라용 오트밀")
         public async Task MakeTags(Job job, Action<string> step)
         {
+            if (job.NaverOnly) return;   // 네이버 전용 상품은 쿠팡 검색어가 필요 없음
             var set = settings();
             // 다른 회사 브랜드는 쿠팡 검색어에 넣지 않음 (쿠팡 검색어 가이드: "타 브랜드명은 입력하지 마세요" — 어기면 판매자 상품 전체가 검색에서 빠질 수 있음)
             var tagWords = job.Keywords.Skip(1)
@@ -2175,6 +2221,7 @@ namespace SalesTool
         // 대기열의 "키워드 다시 찾기": 시작 단어·네이버 카테고리(검토 화면에서 바꾼 것)로 키워드 → 상품명 → 쿠팡 검색어
         public async Task Refind(Job job, Action<string> step)
         {
+            if (job.NaverOnly) { await MakeNamesSafe(job); job.DraftNames = new Dictionary<string, string>(job.Names); return; }
             var reg = Accounts.Registrar("1", settings(), false);
             if (reg != null && job.NaverCat != null)
                 await Task.Run(() => { try { job.NaverCatName = reg.NaverCategoryName(job.NaverCat); } catch { } });

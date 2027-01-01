@@ -436,6 +436,20 @@ namespace ProductUploader
             return c == null ? null : Tuple.Create(Convert.ToString(c["id"]), Convert.ToString(c["wholeCategoryName"]));
         }
 
+        // 카테고리 끝 이름(콘드로이친) → 스마트스토어 식품 카테고리. 같은 이름이 여러 개면 건강식품 쪽
+        public Tuple<string, string> NaverCategoryByLeaf(string leaf)
+        {
+            if (naverCategories == null)
+                naverCategories = ((IEnumerable)json.DeserializeObject(naver.Get("/v1/categories"))).Cast<object>().Select(Obj).ToList();
+            string want = Regex.Replace(leaf ?? "", @"\s+", "");
+            if (want.Length == 0) return null;
+            var c = naverCategories.Where(x => Equals(x["last"], true))
+                .Select(x => new { x, path = Regex.Replace(Convert.ToString(x["wholeCategoryName"]), @"\s+", "") })
+                .Where(x => x.path.StartsWith("식품>") && x.path.Split('>').Last() == want)
+                .OrderByDescending(x => x.path.Contains("건강식품") ? 1 : 0).FirstOrDefault();
+            return c == null ? null : Tuple.Create(Convert.ToString(c.x["id"]), Convert.ToString(c.x["wholeCategoryName"]));
+        }
+
         public string NaverCategoryName(string id)
         {
             if (naverCategories == null)
