@@ -935,7 +935,8 @@ namespace SalesTool
             if (nameWords.Any(w => rk.Contains(w) || Enumerable.Range(0, w.Length - 1).Any(i => rk.Contains(w.Substring(i, 2))))) return null;
             // 사진 글자 중 상세 페이지에 없는 세 글자 이상 말이 둘 이상 (천명환·무주덕유산…)
             string ok = Key(job.OcrText);
-            var foreign = Regex.Matches(job.RepText, "[가-힣]{3,}").Cast<Match>().Select(m => m.Value)
+            // 기호·영어와 뒤섞여 읽힌 말(간.와/및시콤•1구사, 살역거at)은 붓글씨를 잘못 읽은 것 → 띄어 적힌 말만 (4291)
+            var foreign = Regex.Matches(job.RepText, @"(?<!\S)[가-힣]{3,}(?!\S)").Cast<Match>().Select(m => m.Value)
                                .GroupBy(x => x).Where(g => !ok.Contains(Key(g.Key))).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
             if (foreign.Count < 2) return null;
             return foreign.FirstOrDefault(w => Regex.IsMatch(w, "(환|정|고|즙|차|액)$")) ?? foreign[0];
